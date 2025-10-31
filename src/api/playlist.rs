@@ -1,13 +1,9 @@
 use crate::api::responses::{ErrorMessage, StatusMessage};
+use crate::api::{ApiAuthorization, ApiOptionalAuthorization, ApiTags};
 use poem::Result;
-use poem_openapi::{ApiResponse, Object, OpenApi, Tags, Union, param::Path, payload::Json};
+use poem_openapi::{ApiResponse, Object, OpenApi, Union, param::Path, payload::Json};
 use std::collections::HashMap;
 use uuid::Uuid;
-
-#[derive(Tags)]
-enum ApiTags {
-    Playlists,
-}
 
 #[derive(Object)]
 struct BasePlaylistItem {
@@ -86,6 +82,15 @@ enum GetResponse {
     NotFound(Json<ErrorMessage>),
 }
 
+#[derive(ApiResponse)]
+enum UpdateResponse {
+    #[oai(status = 200)]
+    Ok(Json<StatusMessage>),
+
+    #[oai(status = 400)]
+    Error(Json<ErrorMessage>),
+}
+
 pub struct PlaylistApi;
 
 #[OpenApi(tag = "ApiTags::Playlists")]
@@ -96,17 +101,34 @@ impl PlaylistApi {
     }
 
     #[oai(path = "/playlists/:id", method = "get")]
-    async fn get(&self, id: Path<Uuid>) -> Result<GetResponse> {
+    async fn get(&self, id: Path<Uuid>, auth: ApiOptionalAuthorization) -> Result<GetResponse> {
         todo!()
     }
 
     #[oai(path = "/playlists/:id", method = "put")]
-    async fn update(&self, id: Path<Uuid>, update: Json<Playlist>) -> Result<Json<StatusMessage>> {
+    async fn update(
+        &self,
+        id: Path<Uuid>,
+        playlist: Json<Playlist>,
+        auth: ApiAuthorization,
+    ) -> Result<UpdateResponse> {
+        if id.0 != playlist.id {
+            return Ok(UpdateResponse::Error(Json(ErrorMessage {
+                error: "request path id does not match request body id".to_string(),
+            })));
+        }
+
+        let api_key = auth.0.key;
+        println!("api_key: {}", api_key);
+
         todo!()
+        // Ok(Json(StatusMessage {
+        //     status: "OK".to_string(),
+        // }))
     }
 
     #[oai(path = "/playlists/:id", method = "delete")]
-    async fn delete(&self, id: Path<Uuid>) -> Result<Json<StatusMessage>> {
+    async fn delete(&self, id: Path<Uuid>, auth: ApiAuthorization) -> Result<Json<StatusMessage>> {
         todo!()
     }
 }
