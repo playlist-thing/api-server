@@ -55,18 +55,25 @@ enum PlaylistItem {
 
 #[derive(Object)]
 #[oai(rename_all = "camelCase")]
+struct Schedule {
+    start: u64,
+    duration: u64,
+}
+
+#[derive(Object)]
+#[oai(rename_all = "camelCase")]
 struct Playlist {
     id: Uuid,
 
     name: String,
     slug: String,
     description: String,
-    items: Vec<PlaylistItem>,
-
-    public_until_index: Option<u32>,
-    broadcast_start: Option<u64>,
+    public: bool,
+    schedule: Option<Schedule>,
     created_at: u64,
     last_modified_at: u64,
+
+    items: Vec<PlaylistItem>,
 
     show_id: Option<Uuid>,
 
