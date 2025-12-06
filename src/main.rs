@@ -1,13 +1,28 @@
+use anyhow::Context;
+use anyhow::Result;
+
 use poem::{EndpointExt, Route, Server, listener::TcpListener, middleware::Cors};
 use poem_openapi::OpenApiService;
+
+use sqlx::postgres::PgPoolOptions;
 
 use playlist_thing_api::general;
 use playlist_thing_api::playlist;
 
-#[tokio::main]
-async fn main() -> Result<(), std::io::Error> {
+fn main() -> Result<()> {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("Failed to build tokio runtime")?
+        .block_on(async_main())
+}
+
+async fn async_main() -> Result<()> {
     let bind_addr = std::env::var("BIND_ADDR").unwrap_or("0.0.0.0:3000".to_string());
     let server_addr = std::env::var("SERVER_ADDR").unwrap_or("http://localhost:3000/".to_string());
+    let database_url = std::env::var("DATABASE_URL").context("No DATABASE_URL provided")?;
+
+    let pool = PgPoolOptions::new().connect(&database_url).await?;
 
     let api_service = OpenApiService::new(
         (general::General, playlist::PlaylistApi),
@@ -22,5 +37,7 @@ async fn main() -> Result<(), std::io::Error> {
         .nest("/swagger", ui)
         .with(Cors::new());
 
-    Server::new(TcpListener::bind(bind_addr)).run(route).await
+    Server::new(TcpListener::bind(bind_addr)).run(route).await?;
+
+    Ok(())
 }
