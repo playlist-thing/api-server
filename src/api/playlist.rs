@@ -14,14 +14,14 @@ use uuid::Uuid;
 
 const MAX_PLAYLISTS_PER_PAGE: i64 = 100;
 
-#[derive(Object)]
+#[derive(Object, serde::Deserialize)]
 struct BasePlaylistItem {
     id: u64,
     seconds: u32,
     notes: String,
 }
 
-#[derive(Object)]
+#[derive(Object, serde::Deserialize)]
 struct SongMetadata {
     artist: String,
     title: String,
@@ -32,30 +32,34 @@ struct SongMetadata {
     attributes: HashMap<String, String>,
 }
 
-#[derive(Object)]
+#[derive(Object, serde::Deserialize)]
 struct Song {
     #[oai(flatten)]
+    #[serde(flatten)]
     base: BasePlaylistItem,
 
     content: SongMetadata,
 }
 
-#[derive(Object)]
+#[derive(Object, serde::Deserialize)]
 struct AirBreak {
     #[oai(flatten)]
+    #[serde(flatten)]
     base: BasePlaylistItem,
 }
 
-#[derive(Object)]
+#[derive(Object, serde::Deserialize)]
 struct AirBreakWithBackgroundMusic {
     #[oai(flatten)]
+    #[serde(flatten)]
     base: BasePlaylistItem,
 
     content: SongMetadata,
 }
 
-#[derive(Union)]
+#[derive(Union, serde::Deserialize)]
 #[oai(discriminator_name = "tag")]
+#[serde(tag = "tag")]
 enum PlaylistItem {
     Song(Song),
     AirBreak(AirBreak),
@@ -240,9 +244,20 @@ impl PlaylistApi {
             .await
             .map_err(InternalServerError)?;
 
-            let items: Vec<(sqlx::types::JsonValue,)> = sqlx::query_as(
+            let items: Vec<(sqlx::types::Json<PlaylistItem>,)> = sqlx::query_as(
                 "SELECT content
                 FROM playlist_item
+                WHERE playlist_id = $1
+                ORDER BY playlist_position",
+            )
+            .bind(id.0)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(InternalServerError)?;
+
+            let queue_items: Vec<(sqlx::types::Json<PlaylistItem>,)> = sqlx::query_as(
+                "SELECT content
+                FROM playlist_queue_item
                 WHERE playlist_id = $1
                 ORDER BY playlist_position",
             )
@@ -262,8 +277,8 @@ impl PlaylistApi {
                 broadcast: broadcast,
                 created_at: playlist.created_at,
                 last_modified_at: playlist.last_modified_at,
-                items: vec![], // TODO
-                queue: vec![], // TODO
+                items: items.into_iter().map(|x| x.0.0).collect(),
+                queue: queue_items.into_iter().map(|x| x.0.0).collect(),
                 show_id: playlist.show_id,
                 dj_ids: dj_ids.into_iter().map(|x| x.0).collect(),
             })))

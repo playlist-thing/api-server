@@ -1305,6 +1305,7 @@ dependencies = [
  "anyhow",
  "poem",
  "poem-openapi",
+ "serde",
  "sqlx",
  "tokio",
  "uuid",
