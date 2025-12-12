@@ -1,6 +1,7 @@
 use crate::api::responses::{ErrorMessage, StatusMessage};
 use crate::api::{ApiAuthorization, ApiOptionalAuthorization, ApiTags};
 use poem::Result;
+use poem::error::InternalServerError;
 use poem::web::Data;
 use poem_openapi::{ApiResponse, Object, OpenApi, Union, param::Path, payload::Json};
 use sqlx::PgPool;
@@ -55,10 +56,10 @@ enum PlaylistItem {
     AirBreakWithBackgroundMusic(AirBreakWithBackgroundMusic),
 }
 
-#[derive(Object)]
+#[derive(Object, sqlx::FromRow)]
 struct Broadcast {
-    start: u64,
-    duration: u64,
+    start: i64,
+    duration: i64,
 }
 
 #[derive(Object)]
@@ -71,8 +72,8 @@ struct Playlist {
     description: String,
     public: bool,
     broadcast: Option<Broadcast>,
-    created_at: u64,
-    last_modified_at: u64,
+    created_at: i64,
+    last_modified_at: i64,
 
     items: Vec<PlaylistItem>,
     queue: Vec<PlaylistItem>,
@@ -107,7 +108,7 @@ impl PlaylistApi {
     #[oai(path = "/playlists", method = "get")]
     async fn get_all(
         &self,
-        data: Data<&PgPool>,
+        pg_pool: Data<&PgPool>,
         auth: ApiOptionalAuthorization,
     ) -> Result<Json<Vec<Playlist>>> {
         Ok(Json(vec![]))
@@ -117,10 +118,73 @@ impl PlaylistApi {
     async fn get(
         &self,
         id: Path<Uuid>,
-        data: Data<&PgPool>,
+        pg_pool: Data<&PgPool>,
         auth: ApiOptionalAuthorization,
     ) -> Result<GetResponse> {
-        todo!()
+        let mut tx = pg_pool.0.begin().await.map_err(InternalServerError)?;
+
+        #[derive(sqlx::FromRow)]
+        struct PlaylistQueryResult {
+            name: String,
+            slug: String,
+            description: String,
+            public: bool,
+            created_at: i64,
+            last_modified_at: i64,
+            show_id: Option<sqlx::types::Uuid>,
+        }
+
+        let playlist: Option<PlaylistQueryResult> =
+            sqlx::query_as("SELECT name, slug, description, public, created_at, last_modified_at, show_id FROM playlist WHERE id = $1 AND public = TRUE")
+                .bind(id.0)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(InternalServerError)?;
+
+        if let Some(playlist) = playlist {
+            let dj_ids: Vec<(sqlx::types::Uuid,)> =
+                sqlx::query_as("SELECT dj_id FROM playlist_dj WHERE playlist_id = $1")
+                    .bind(id.0)
+                    .fetch_all(&mut *tx)
+                    .await
+                    .map_err(InternalServerError)?;
+
+            let broadcast: Option<Broadcast> = sqlx::query_as(
+                "SELECT start, duration FROM playlist_broadcast WHERE playlist_id = $1",
+            )
+            .bind(id.0)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(InternalServerError)?;
+
+            let items: Vec<(sqlx::types::JsonValue,)> =
+                sqlx::query_as("SELECT content FROM playlist_item WHERE playlist_id = $1 ORDER BY playlist_position")
+                    .bind(id.0)
+                    .fetch_all(&mut *tx)
+                    .await
+                    .map_err(InternalServerError)?;
+
+            tx.commit().await.map_err(InternalServerError)?;
+
+            Ok(GetResponse::Playlist(Json(Playlist {
+                id: id.0,
+                name: playlist.name,
+                slug: playlist.slug,
+                description: playlist.description,
+                public: playlist.public,
+                broadcast: broadcast,
+                created_at: playlist.created_at,
+                last_modified_at: playlist.last_modified_at,
+                items: vec![], // TODO
+                queue: vec![], // TODO
+                show_id: playlist.show_id,
+                dj_ids: dj_ids.into_iter().map(|x| x.0).collect(),
+            })))
+        } else {
+            Ok(GetResponse::NotFound(Json(ErrorMessage {
+                error: "playlist not found".to_string(),
+            })))
+        }
     }
 
     #[oai(path = "/playlists/:id", method = "put")]
@@ -128,7 +192,7 @@ impl PlaylistApi {
         &self,
         id: Path<Uuid>,
         playlist: Json<Playlist>,
-        data: Data<&PgPool>,
+        pg_pool: Data<&PgPool>,
         auth: ApiAuthorization,
     ) -> Result<UpdateResponse> {
         if id.0 != playlist.id {
@@ -150,7 +214,7 @@ impl PlaylistApi {
     async fn delete(
         &self,
         id: Path<Uuid>,
-        data: Data<&PgPool>,
+        pg_pool: Data<&PgPool>,
         auth: ApiAuthorization,
     ) -> Result<Json<StatusMessage>> {
         todo!()
