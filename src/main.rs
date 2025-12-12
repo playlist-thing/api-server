@@ -35,7 +35,8 @@ async fn async_main() -> Result<()> {
     let route = Route::new()
         .nest("/", api_service)
         .nest("/swagger", ui)
-        .with(Cors::new());
+        .with(Cors::new())
+        .data(pool);
 
     Server::new(TcpListener::bind(bind_addr)).run(route).await?;
 

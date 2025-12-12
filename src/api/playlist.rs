@@ -1,7 +1,9 @@
 use crate::api::responses::{ErrorMessage, StatusMessage};
 use crate::api::{ApiAuthorization, ApiOptionalAuthorization, ApiTags};
 use poem::Result;
+use poem::web::Data;
 use poem_openapi::{ApiResponse, Object, OpenApi, Union, param::Path, payload::Json};
+use sqlx::PgPool;
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -54,8 +56,7 @@ enum PlaylistItem {
 }
 
 #[derive(Object)]
-#[oai(rename_all = "camelCase")]
-struct Schedule {
+struct Broadcast {
     start: u64,
     duration: u64,
 }
@@ -69,11 +70,12 @@ struct Playlist {
     slug: String,
     description: String,
     public: bool,
-    schedule: Option<Schedule>,
+    broadcast: Option<Broadcast>,
     created_at: u64,
     last_modified_at: u64,
 
     items: Vec<PlaylistItem>,
+    queue: Vec<PlaylistItem>,
 
     show_id: Option<Uuid>,
 
@@ -103,12 +105,21 @@ pub struct PlaylistApi;
 #[OpenApi(tag = "ApiTags::Playlists")]
 impl PlaylistApi {
     #[oai(path = "/playlists", method = "get")]
-    async fn get_all(&self) -> Result<Json<Vec<Playlist>>> {
+    async fn get_all(
+        &self,
+        data: Data<&PgPool>,
+        auth: ApiOptionalAuthorization,
+    ) -> Result<Json<Vec<Playlist>>> {
         Ok(Json(vec![]))
     }
 
     #[oai(path = "/playlists/:id", method = "get")]
-    async fn get(&self, id: Path<Uuid>, auth: ApiOptionalAuthorization) -> Result<GetResponse> {
+    async fn get(
+        &self,
+        id: Path<Uuid>,
+        data: Data<&PgPool>,
+        auth: ApiOptionalAuthorization,
+    ) -> Result<GetResponse> {
         todo!()
     }
 
@@ -117,6 +128,7 @@ impl PlaylistApi {
         &self,
         id: Path<Uuid>,
         playlist: Json<Playlist>,
+        data: Data<&PgPool>,
         auth: ApiAuthorization,
     ) -> Result<UpdateResponse> {
         if id.0 != playlist.id {
@@ -135,7 +147,12 @@ impl PlaylistApi {
     }
 
     #[oai(path = "/playlists/:id", method = "delete")]
-    async fn delete(&self, id: Path<Uuid>, auth: ApiAuthorization) -> Result<Json<StatusMessage>> {
+    async fn delete(
+        &self,
+        id: Path<Uuid>,
+        data: Data<&PgPool>,
+        auth: ApiAuthorization,
+    ) -> Result<Json<StatusMessage>> {
         todo!()
     }
 }
