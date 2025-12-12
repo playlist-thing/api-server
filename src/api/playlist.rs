@@ -83,6 +83,19 @@ struct Playlist {
     dj_ids: Vec<Uuid>,
 }
 
+#[derive(Object)]
+#[oai(rename_all = "camelCase")]
+struct PlaylistSummary {
+    id: Uuid,
+
+    name: String,
+    slug: String,
+    public: bool,
+    broadcast: Option<Broadcast>,
+
+    show_id: Option<Uuid>,
+}
+
 #[derive(ApiResponse)]
 enum GetResponse {
     #[oai(status = 200)]
@@ -110,8 +123,54 @@ impl PlaylistApi {
         &self,
         pg_pool: Data<&PgPool>,
         auth: ApiOptionalAuthorization,
-    ) -> Result<Json<Vec<Playlist>>> {
-        Ok(Json(vec![]))
+    ) -> Result<Json<Vec<PlaylistSummary>>> {
+        #[derive(sqlx::FromRow)]
+        struct PlaylistQueryResult {
+            id: sqlx::types::Uuid,
+            name: String,
+            slug: String,
+            public: bool,
+            broadcast_start: Option<i64>,
+            broadcast_duration: Option<i64>,
+            show_id: Option<sqlx::types::Uuid>,
+        }
+
+        let playlists: Vec<PlaylistQueryResult> = sqlx::query_as(
+            "SELECT
+                id, name, slug, public,
+                playlist_broadcast.start broadcast_start,
+                playlist_broadcast.duration broadcast_duration,
+                show_id
+            FROM playlist
+            LEFT JOIN playlist_broadcast ON playlist.id = playlist_broadcast.playlist_id
+            WHERE public = TRUE",
+        )
+        .fetch_all(pg_pool.0)
+        .await
+        .map_err(InternalServerError)?;
+
+        Ok(Json(
+            playlists
+                .into_iter()
+                .map(|playlist| PlaylistSummary {
+                    id: playlist.id,
+                    name: playlist.name,
+                    slug: playlist.slug,
+                    public: playlist.public,
+                    broadcast: if let Some(broadcast_start) = playlist.broadcast_start {
+                        Some(Broadcast {
+                            start: broadcast_start,
+                            // Both columns are NOT NULL, so broadcast_start being present implies
+                            // broadcast_duration being present
+                            duration: playlist.broadcast_duration.unwrap(),
+                        })
+                    } else {
+                        None
+                    },
+                    show_id: playlist.show_id,
+                })
+                .collect(),
+        ))
     }
 
     #[oai(path = "/playlists/:id", method = "get")]
