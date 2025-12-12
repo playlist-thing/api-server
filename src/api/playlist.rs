@@ -3,10 +3,16 @@ use crate::api::{ApiAuthorization, ApiOptionalAuthorization, ApiTags};
 use poem::Result;
 use poem::error::InternalServerError;
 use poem::web::Data;
-use poem_openapi::{ApiResponse, Object, OpenApi, Union, param::Path, payload::Json};
+use poem_openapi::{
+    ApiResponse, Object, OpenApi, Union,
+    param::{Path, Query},
+    payload::Json,
+};
 use sqlx::PgPool;
 use std::collections::HashMap;
 use uuid::Uuid;
+
+const MAX_PLAYLISTS_PER_PAGE: i64 = 100;
 
 #[derive(Object)]
 struct BasePlaylistItem {
@@ -123,6 +129,8 @@ impl PlaylistApi {
         &self,
         pg_pool: Data<&PgPool>,
         auth: ApiOptionalAuthorization,
+        limit: Query<Option<i64>>,
+        offset: Query<Option<i64>>,
     ) -> Result<Json<Vec<PlaylistSummary>>> {
         #[derive(sqlx::FromRow)]
         struct PlaylistQueryResult {
@@ -135,6 +143,9 @@ impl PlaylistApi {
             show_id: Option<sqlx::types::Uuid>,
         }
 
+        let limit = limit.0.unwrap_or(20).max(MAX_PLAYLISTS_PER_PAGE);
+        let offset = offset.0.unwrap_or(0);
+
         let playlists: Vec<PlaylistQueryResult> = sqlx::query_as(
             "SELECT
                 id, name, slug, public,
@@ -143,8 +154,12 @@ impl PlaylistApi {
                 show_id
             FROM playlist
             LEFT JOIN playlist_broadcast ON playlist.id = playlist_broadcast.playlist_id
-            WHERE public = TRUE",
+            WHERE public = TRUE
+            ORDER BY playlist.last_modified_at DESC
+            LIMIT $1 OFFSET $2",
         )
+        .bind(limit)
+        .bind(offset)
         .fetch_all(pg_pool.0)
         .await
         .map_err(InternalServerError)?;
@@ -193,35 +208,48 @@ impl PlaylistApi {
             show_id: Option<sqlx::types::Uuid>,
         }
 
-        let playlist: Option<PlaylistQueryResult> =
-            sqlx::query_as("SELECT name, slug, description, public, created_at, last_modified_at, show_id FROM playlist WHERE id = $1 AND public = TRUE")
-                .bind(id.0)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(InternalServerError)?;
+        let playlist: Option<PlaylistQueryResult> = sqlx::query_as(
+            "SELECT name, slug, description, public,
+                created_at, last_modified_at, show_id
+            FROM playlist
+            WHERE id = $1 AND public = TRUE",
+        )
+        .bind(id.0)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(InternalServerError)?;
 
         if let Some(playlist) = playlist {
-            let dj_ids: Vec<(sqlx::types::Uuid,)> =
-                sqlx::query_as("SELECT dj_id FROM playlist_dj WHERE playlist_id = $1")
-                    .bind(id.0)
-                    .fetch_all(&mut *tx)
-                    .await
-                    .map_err(InternalServerError)?;
+            let dj_ids: Vec<(sqlx::types::Uuid,)> = sqlx::query_as(
+                "SELECT dj_id
+                FROM playlist_dj
+                WHERE playlist_id = $1",
+            )
+            .bind(id.0)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(InternalServerError)?;
 
             let broadcast: Option<Broadcast> = sqlx::query_as(
-                "SELECT start, duration FROM playlist_broadcast WHERE playlist_id = $1",
+                "SELECT start, duration
+                FROM playlist_broadcast
+                WHERE playlist_id = $1",
             )
             .bind(id.0)
             .fetch_optional(&mut *tx)
             .await
             .map_err(InternalServerError)?;
 
-            let items: Vec<(sqlx::types::JsonValue,)> =
-                sqlx::query_as("SELECT content FROM playlist_item WHERE playlist_id = $1 ORDER BY playlist_position")
-                    .bind(id.0)
-                    .fetch_all(&mut *tx)
-                    .await
-                    .map_err(InternalServerError)?;
+            let items: Vec<(sqlx::types::JsonValue,)> = sqlx::query_as(
+                "SELECT content
+                FROM playlist_item
+                WHERE playlist_id = $1
+                ORDER BY playlist_position",
+            )
+            .bind(id.0)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(InternalServerError)?;
 
             tx.commit().await.map_err(InternalServerError)?;
 
