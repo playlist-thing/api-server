@@ -72,6 +72,7 @@ struct Broadcast {
     duration: i64,
 }
 
+/// Playlist data returned by /playlists/:id API endpoint
 #[derive(Object)]
 #[oai(rename_all = "camelCase")]
 struct Playlist {
@@ -93,6 +94,7 @@ struct Playlist {
     dj_ids: Vec<Uuid>,
 }
 
+/// Redacted playlist data returned by /playlists API endpoint
 #[derive(Object)]
 #[oai(rename_all = "camelCase")]
 struct PlaylistSummary {
@@ -138,13 +140,13 @@ impl PlaylistApi {
     ) -> Result<Json<Vec<PlaylistSummary>>> {
         #[derive(sqlx::FromRow)]
         struct PlaylistQueryResult {
-            id: sqlx::types::Uuid,
+            id: Uuid,
             name: String,
             slug: String,
             public: bool,
             broadcast_start: Option<i64>,
             broadcast_duration: Option<i64>,
-            show_id: Option<sqlx::types::Uuid>,
+            show_id: Option<Uuid>,
         }
 
         let limit = limit.0.unwrap_or(20).max(MAX_PLAYLISTS_PER_PAGE);
@@ -209,7 +211,7 @@ impl PlaylistApi {
             public: bool,
             created_at: i64,
             last_modified_at: i64,
-            show_id: Option<sqlx::types::Uuid>,
+            show_id: Option<Uuid>,
         }
 
         let playlist: Option<PlaylistQueryResult> = sqlx::query_as(
@@ -224,7 +226,7 @@ impl PlaylistApi {
         .map_err(InternalServerError)?;
 
         if let Some(playlist) = playlist {
-            let dj_ids: Vec<(sqlx::types::Uuid,)> = sqlx::query_as(
+            let dj_ids: Vec<(Uuid,)> = sqlx::query_as(
                 "SELECT dj_id
                 FROM playlist_dj
                 WHERE playlist_id = $1",
