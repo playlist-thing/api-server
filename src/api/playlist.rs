@@ -133,10 +133,10 @@ impl PlaylistApi {
     #[oai(path = "/playlists", method = "get")]
     async fn get_all(
         &self,
-        pg_pool: Data<&PgPool>,
+        Data(pg_pool): Data<&PgPool>,
         auth: ApiOptionalAuthorization,
-        limit: Query<Option<i64>>,
-        offset: Query<Option<i64>>,
+        Query(limit): Query<Option<i64>>,
+        Query(offset): Query<Option<i64>>,
     ) -> Result<Json<Vec<PlaylistSummary>>> {
         #[derive(sqlx::FromRow)]
         struct PlaylistQueryResult {
@@ -149,8 +149,8 @@ impl PlaylistApi {
             show_id: Option<Uuid>,
         }
 
-        let limit = limit.0.unwrap_or(20).max(MAX_PLAYLISTS_PER_PAGE);
-        let offset = offset.0.unwrap_or(0);
+        let limit = limit.unwrap_or(20).max(MAX_PLAYLISTS_PER_PAGE);
+        let offset = offset.unwrap_or(0);
 
         let playlists: Vec<PlaylistQueryResult> = sqlx::query_as(
             "SELECT
@@ -166,7 +166,7 @@ impl PlaylistApi {
         )
         .bind(limit)
         .bind(offset)
-        .fetch_all(pg_pool.0)
+        .fetch_all(pg_pool)
         .await
         .map_err(InternalServerError)?;
 
@@ -197,11 +197,11 @@ impl PlaylistApi {
     #[oai(path = "/playlists/:id", method = "get")]
     async fn get(
         &self,
-        id: Path<Uuid>,
-        pg_pool: Data<&PgPool>,
+        Path(id): Path<Uuid>,
+        Data(pg_pool): Data<&PgPool>,
         auth: ApiOptionalAuthorization,
     ) -> Result<GetResponse> {
-        let mut tx = pg_pool.0.begin().await.map_err(InternalServerError)?;
+        let mut tx = pg_pool.begin().await.map_err(InternalServerError)?;
 
         #[derive(sqlx::FromRow)]
         struct PlaylistQueryResult {
@@ -220,75 +220,84 @@ impl PlaylistApi {
             FROM playlist
             WHERE id = $1 AND public = TRUE",
         )
-        .bind(id.0)
+        .bind(id)
         .fetch_optional(&mut *tx)
         .await
         .map_err(InternalServerError)?;
 
-        if let Some(playlist) = playlist {
-            let dj_ids: Vec<(Uuid,)> = sqlx::query_as(
-                "SELECT dj_id
+        let Some(playlist) = playlist else {
+            return Ok(GetResponse::NotFound(Json(ErrorMessage {
+                error: "playlist not found".to_string(),
+            })));
+        };
+
+        let dj_ids: Vec<Uuid> = sqlx::query_as(
+            "SELECT dj_id
                 FROM playlist_dj
                 WHERE playlist_id = $1",
-            )
-            .bind(id.0)
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(InternalServerError)?;
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(InternalServerError)?
+        .into_iter()
+        .map(|(x,)| x)
+        .collect();
 
-            let broadcast: Option<Broadcast> = sqlx::query_as(
-                "SELECT start, duration
+        let broadcast: Option<Broadcast> = sqlx::query_as(
+            "SELECT start, duration
                 FROM playlist_broadcast
                 WHERE playlist_id = $1",
-            )
-            .bind(id.0)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(InternalServerError)?;
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(InternalServerError)?;
 
-            let items: Vec<(sqlx::types::Json<PlaylistItem>,)> = sqlx::query_as(
-                "SELECT content
+        let items: Vec<PlaylistItem> = sqlx::query_as(
+            "SELECT content
                 FROM playlist_item
                 WHERE playlist_id = $1
                 ORDER BY playlist_position",
-            )
-            .bind(id.0)
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(InternalServerError)?;
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(InternalServerError)?
+        .into_iter()
+        .map(|(sqlx::types::Json(x),)| x)
+        .collect();
 
-            let queue_items: Vec<(sqlx::types::Json<PlaylistItem>,)> = sqlx::query_as(
-                "SELECT content
+        let queue_items: Vec<PlaylistItem> = sqlx::query_as(
+            "SELECT content
                 FROM playlist_queue_item
                 WHERE playlist_id = $1
                 ORDER BY playlist_position",
-            )
-            .bind(id.0)
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(InternalServerError)?;
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(InternalServerError)?
+        .into_iter()
+        .map(|(sqlx::types::Json(x),)| x)
+        .collect();
 
-            tx.commit().await.map_err(InternalServerError)?;
+        tx.commit().await.map_err(InternalServerError)?;
 
-            Ok(GetResponse::Playlist(Json(Playlist {
-                id: id.0,
-                name: playlist.name,
-                slug: playlist.slug,
-                description: playlist.description,
-                public: playlist.public,
-                broadcast: broadcast,
-                created_at: playlist.created_at,
-                last_modified_at: playlist.last_modified_at,
-                items: items.into_iter().map(|x| x.0.0).collect(),
-                queue: queue_items.into_iter().map(|x| x.0.0).collect(),
-                show_id: playlist.show_id,
-                dj_ids: dj_ids.into_iter().map(|x| x.0).collect(),
-            })))
-        } else {
-            Ok(GetResponse::NotFound(Json(ErrorMessage {
-                error: "playlist not found".to_string(),
-            })))
-        }
+        Ok(GetResponse::Playlist(Json(Playlist {
+            id,
+            name: playlist.name,
+            slug: playlist.slug,
+            description: playlist.description,
+            public: playlist.public,
+            broadcast: broadcast,
+            created_at: playlist.created_at,
+            last_modified_at: playlist.last_modified_at,
+            items,
+            queue: queue_items,
+            show_id: playlist.show_id,
+            dj_ids,
+        })))
     }
 
     #[oai(path = "/playlists/:id", method = "put")]
