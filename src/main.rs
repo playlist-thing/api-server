@@ -24,6 +24,8 @@ async fn async_main() -> Result<()> {
 
     let pool = PgPoolOptions::new().connect(&database_url).await?;
 
+    sqlx::migrate!().run(&pool).await?;
+
     let api_service = OpenApiService::new(
         (general::General, playlist::PlaylistApi),
         "playlist-thing",
