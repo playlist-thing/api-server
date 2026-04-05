@@ -6,19 +6,16 @@ on:
   pull_request:
     branches: [trunk]
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Rust
-        uses: actions/setup-rust@v3
-        with:
-          rust-version: stable
-          components: rustfmt, clippy
+        uses: actions/checkout@v5
 
       - name: Verify formatting
         run: cargo fmt --all -- --check
