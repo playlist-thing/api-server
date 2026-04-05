@@ -20,11 +20,7 @@ enum ApiTags {
         token_url = "https://accounts.playlist-thing.com/realms/playlist-thing/protocol/openid-connect/token"
     ))
 )]
-struct ApiLoginAuthorization(Bearer);
-
-#[derive(SecurityScheme)]
-#[oai(ty = "api_key", key_name = "X-API-Key", key_in = "header")]
-struct ApiAuthorization(ApiKey);
+struct ApiAuthorization(Bearer);
 
 #[derive(SecurityScheme)]
 enum ApiOptionalAuthorization {

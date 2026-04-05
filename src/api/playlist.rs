@@ -290,7 +290,7 @@ impl PlaylistApi {
             slug: playlist.slug,
             description: playlist.description,
             public: playlist.public,
-            broadcast: broadcast,
+            broadcast,
             created_at: playlist.created_at,
             last_modified_at: playlist.last_modified_at,
             items,
@@ -314,7 +314,7 @@ impl PlaylistApi {
             })));
         }
 
-        let api_key = auth.0.key;
+        let api_key = auth.0.token;
         println!("api_key: {}", api_key);
 
         todo!()

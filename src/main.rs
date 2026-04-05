@@ -1,15 +1,13 @@
 #![forbid(unsafe_code)]
 
-use anyhow::Context;
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 use poem::{EndpointExt, Route, Server, listener::TcpListener, middleware::Cors};
 use poem_openapi::OpenApiService;
 
 use sqlx::postgres::PgPoolOptions;
 
-use playlist_thing_api::general;
-use playlist_thing_api::playlist;
+use playlist_thing_api::{general, playlist};
 
 fn main() -> Result<()> {
     tokio::runtime::Builder::new_multi_thread()
