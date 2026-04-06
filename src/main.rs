@@ -2,6 +2,7 @@
 
 use anyhow::{Context, Result};
 
+use dotenvy::dotenv;
 use poem::{EndpointExt, Route, Server, listener::TcpListener, middleware::Cors};
 use poem_openapi::OpenApiService;
 
