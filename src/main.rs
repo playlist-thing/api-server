@@ -18,6 +18,8 @@ fn main() -> Result<()> {
 }
 
 async fn async_main() -> Result<()> {
+    dotenv().ok();
+
     let bind_addr = std::env::var("BIND_ADDR").unwrap_or("0.0.0.0:3000".to_string());
     let server_addr = std::env::var("SERVER_ADDR").unwrap_or("http://localhost:3000/".to_string());
     let database_url = std::env::var("DATABASE_URL").context("No DATABASE_URL provided")?;

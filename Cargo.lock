@@ -1091,6 +1091,7 @@ name = "playlist-thing-api"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "dotenvy",
  "poem",
  "poem-openapi",
  "serde",
