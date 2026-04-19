@@ -1,7 +1,4 @@
-use poem_openapi::{
-    SecurityScheme, Tags,
-    auth::{ApiKey, Bearer},
-};
+use poem_openapi::{SecurityScheme, Tags, auth::Bearer};
 
 pub mod general;
 pub mod playlist;
@@ -12,6 +9,7 @@ enum ApiTags {
     Playlists,
 }
 
+// TODO don't hardcode the URLs, instead discover them based on OpenID configuration metadata
 #[derive(SecurityScheme)]
 #[oai(
     ty = "oauth2",
