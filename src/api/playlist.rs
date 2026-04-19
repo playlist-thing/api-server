@@ -1,5 +1,5 @@
 use crate::api::responses::{ErrorMessage, StatusMessage};
-use crate::api::{ApiAuthorization, ApiOptionalAuthorization, ApiTags};
+use crate::api::{ApiAuthorization, ApiData, ApiOptionalAuthorization, ApiTags};
 use poem::Result;
 use poem::error::InternalServerError;
 use poem::web::Data;
@@ -133,11 +133,13 @@ impl PlaylistApi {
     #[oai(path = "/playlists", method = "get")]
     async fn get_all(
         &self,
-        Data(pg_pool): Data<&PgPool>,
+        Data(data): Data<&ApiData>,
         auth: ApiOptionalAuthorization,
         Query(limit): Query<Option<i64>>,
         Query(offset): Query<Option<i64>>,
     ) -> Result<Json<Vec<PlaylistSummary>>> {
+        let pg_pool = &data.pg_pool;
+
         #[derive(sqlx::FromRow)]
         struct PlaylistQueryResult {
             id: Uuid,
@@ -198,9 +200,11 @@ impl PlaylistApi {
     async fn get(
         &self,
         Path(id): Path<Uuid>,
-        Data(pg_pool): Data<&PgPool>,
+        Data(data): Data<&ApiData>,
         auth: ApiOptionalAuthorization,
     ) -> Result<GetResponse> {
+        let pg_pool = &data.pg_pool;
+
         let mut tx = pg_pool.begin().await.map_err(InternalServerError)?;
 
         #[derive(sqlx::FromRow)]
@@ -305,7 +309,7 @@ impl PlaylistApi {
         &self,
         id: Path<Uuid>,
         playlist: Json<Playlist>,
-        pg_pool: Data<&PgPool>,
+        Data(data): Data<&ApiData>,
         auth: ApiAuthorization,
     ) -> Result<UpdateResponse> {
         if id.0 != playlist.id {
@@ -327,7 +331,7 @@ impl PlaylistApi {
     async fn delete(
         &self,
         id: Path<Uuid>,
-        pg_pool: Data<&PgPool>,
+        Data(data): Data<&ApiData>,
         auth: ApiAuthorization,
     ) -> Result<Json<StatusMessage>> {
         todo!()

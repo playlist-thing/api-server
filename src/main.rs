@@ -8,7 +8,7 @@ use poem_openapi::OpenApiService;
 
 use sqlx::postgres::PgPoolOptions;
 
-use playlist_thing_api::{general, playlist};
+use playlist_thing_api::{ApiData, general, playlist};
 
 fn main() -> Result<()> {
     tokio::runtime::Builder::new_multi_thread()
@@ -24,9 +24,10 @@ async fn async_main() -> Result<()> {
     let bind_addr = std::env::var("BIND_ADDR").unwrap_or("0.0.0.0:3000".to_string());
     let server_addr = std::env::var("SERVER_ADDR").unwrap_or("http://localhost:3000/".to_string());
     let database_url = std::env::var("DATABASE_URL").context("No DATABASE_URL provided")?;
+    let oauth2_metadata_url =
+        std::env::var("OAUTH2_METADATA_URL").context("No OAUTH2_METADATA_URL provided")?;
 
     let pool = PgPoolOptions::new().connect(&database_url).await?;
-
     sqlx::migrate!().run(&pool).await?;
 
     let api_service = OpenApiService::new(
@@ -41,7 +42,7 @@ async fn async_main() -> Result<()> {
         .nest("/", api_service)
         .nest("/swagger", ui)
         .with(Cors::new())
-        .data(pool);
+        .data(ApiData { pg_pool: pool });
 
     Server::new(TcpListener::bind(bind_addr)).run(route).await?;
 

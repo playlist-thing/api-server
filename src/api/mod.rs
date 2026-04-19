@@ -1,4 +1,5 @@
 use poem_openapi::{SecurityScheme, Tags, auth::Bearer};
+use sqlx::PgPool;
 
 pub mod general;
 pub mod playlist;
@@ -25,4 +26,9 @@ enum ApiOptionalAuthorization {
     ApiAuthorization(ApiAuthorization),
     #[oai(fallback)]
     NoAuth,
+}
+
+#[derive(Clone)]
+pub struct ApiData {
+    pub pg_pool: PgPool,
 }
