@@ -8,7 +8,6 @@ use poem_openapi::{
     param::{Path, Query},
     payload::Json,
 };
-use sqlx::PgPool;
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -121,6 +120,18 @@ enum GetResponse {
 enum UpdateResponse {
     #[oai(status = 200)]
     Ok(Json<StatusMessage>),
+
+    #[oai(status = 400)]
+    Error(Json<ErrorMessage>),
+}
+
+#[derive(ApiResponse)]
+enum DeleteResponse {
+    #[oai(status = 200)]
+    Ok(Json<StatusMessage>),
+
+    #[oai(status = 404)]
+    NotFound(Json<ErrorMessage>),
 
     #[oai(status = 400)]
     Error(Json<ErrorMessage>),
@@ -330,10 +341,42 @@ impl PlaylistApi {
     #[oai(path = "/playlists/:id", method = "delete")]
     async fn delete(
         &self,
-        id: Path<Uuid>,
+        Path(playlist_id): Path<Uuid>,
         Data(data): Data<&ApiData>,
         auth: ApiAuthorization,
-    ) -> Result<Json<StatusMessage>> {
-        todo!()
+    ) -> Result<DeleteResponse> {
+        let pg_pool = &data.pg_pool;
+
+        let mut tx = pg_pool.begin().await.map_err(InternalServerError)?;
+
+        let account_id = "TODO";
+
+        let playlist_id: Option<Uuid> = sqlx::query_as(
+            "SELECT id
+            FROM playlist_owner
+            WHERE playlist_id = $1 AND account_id = $2",
+        )
+        .bind(playlist_id)
+        .bind(account_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(InternalServerError)?
+        .map(|(x,)| x);
+
+        let Some(playlist_id) = playlist_id else {
+            return Ok(DeleteResponse::NotFound(Json(ErrorMessage {
+                error: "playlist not found".to_string(),
+            })));
+        };
+
+        sqlx::query("DELETE FROM playlist WHERE id = $1")
+            .bind(playlist_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(InternalServerError)?;
+
+        Ok(DeleteResponse::Ok(Json(StatusMessage {
+            status: "OK".to_string(),
+        })))
     }
 }
