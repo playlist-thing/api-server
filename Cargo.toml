@@ -13,3 +13,5 @@ sqlx = { version = "0.8.6", features = ["runtime-tokio", "postgres", "uuid"] }
 anyhow = "1.0.102"
 serde = "1.0.228"
 dotenvy = "0.15.7"
+jsonwebtoken = "10.4.0"
+reqwest = "0.13.4"
