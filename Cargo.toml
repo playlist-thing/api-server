@@ -9,7 +9,7 @@ tokio = { version = "1.52.3", features = ["rt-multi-thread"] }
 poem = "3.1.12"
 poem-openapi = { version = "5.1.16", features = ["swagger-ui", "uuid"] }
 uuid = "1.23.3"
-sqlx = { version = "0.8.6", features = ["runtime-tokio", "postgres", "uuid"] }
+sqlx = { version = "0.9.0", features = ["runtime-tokio", "postgres", "uuid"] }
 anyhow = "1.0.102"
 serde = "1.0.228"
 dotenvy = "0.15.7"
