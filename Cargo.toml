@@ -14,5 +14,5 @@ anyhow = "1.0.102"
 serde = "1.0.228"
 dotenvy = "0.15.7"
 jsonwebtoken = "10.4.0"
-reqwest = "0.13.4"
+reqwest = { version = "0.13.4", features = ["json"] }
 url = { version = "2.5.8", features = ["serde"] }
