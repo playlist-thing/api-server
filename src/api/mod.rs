@@ -1,6 +1,8 @@
 use poem_openapi::{SecurityScheme, Tags, auth::Bearer};
 use sqlx::PgPool;
 
+use crate::auth::AuthState;
+
 pub mod general;
 pub mod playlist;
 mod responses;
@@ -31,4 +33,5 @@ enum ApiOptionalAuthorization {
 #[derive(Clone)]
 pub struct ApiData {
     pub pg_pool: PgPool,
+    pub auth_state: AuthState,
 }

@@ -8,7 +8,8 @@ use poem_openapi::OpenApiService;
 
 use sqlx::postgres::PgPoolOptions;
 
-use playlist_thing_api::{ApiData, general, playlist};
+use playlist_thing_api::{ApiData, auth::AuthState, general, playlist};
+use url::Url;
 
 fn parse_cors_origins(value: &str) -> Vec<String> {
     value
@@ -36,8 +37,15 @@ async fn async_main() -> Result<()> {
         std::env::var("OAUTH2_METADATA_URL").context("No OAUTH2_METADATA_URL provided")?;
     let cors_allowed_origins = std::env::var("CORS_ALLOWED_ORIGINS").unwrap_or("*".to_string());
 
-    let pool = PgPoolOptions::new().connect(&database_url).await?;
-    sqlx::migrate!().run(&pool).await?;
+    let pg_pool = PgPoolOptions::new().connect(&database_url).await?;
+    sqlx::migrate!().run(&pg_pool).await?;
+
+    let http_client = reqwest::Client::new();
+    let auth_state = AuthState::new(
+        Url::parse(&oauth2_metadata_url).context("context")?,
+        http_client,
+    )
+    .await?;
 
     let api_service = OpenApiService::new(
         (general::General, playlist::PlaylistApi),
@@ -57,7 +65,10 @@ async fn async_main() -> Result<()> {
         .nest("/", api_service)
         .nest("/swagger", ui)
         .with(cors)
-        .data(ApiData { pg_pool: pool });
+        .data(ApiData {
+            pg_pool,
+            auth_state,
+        });
 
     Server::new(TcpListener::bind(bind_addr)).run(route).await?;
 
