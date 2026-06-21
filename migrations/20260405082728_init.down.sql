@@ -18,6 +18,8 @@ DROP TABLE playlist_owner;
 
 DROP TABLE playlist_broadcast;
 
+DROP TABLE playlist_show;
+
 DROP TABLE playlist;
 
 DROP TABLE radio_show_link;

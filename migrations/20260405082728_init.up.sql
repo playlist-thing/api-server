@@ -78,8 +78,15 @@ CREATE TABLE playlist (
     description text NOT NULL,
     public boolean NOT NULL,
     created_at timestamp with time zone NOT NULL,
-    last_modified_at timestamp with time zone NOT NULL,
-    show_id uuid REFERENCES radio_show (id) ON DELETE CASCADE
+    last_modified_at timestamp with time zone NOT NULL
+);
+
+-- playlist : show
+-- N : M
+CREATE TABLE playlist_show (
+    playlist_id uuid REFERENCES playlist (id) ON DELETE CASCADE,
+    show_id uuid REFERENCES radio_show (id) ON DELETE CASCADE,
+    PRIMARY KEY (playlist_id, show_id)
 );
 
 -- playlist : broadcast
