@@ -29,6 +29,11 @@ pub async fn fetch_jwks(
         .send()
         .await
         .context("Failed to fetch JWKS")?;
+    let status = response.status();
+    let response = response
+        .error_for_status()
+        .with_context(|| format!("JWKS endpoint returned HTTP {status}"))?;
+
     let jwks = response
         .json::<JwkSet>()
         .await

@@ -71,13 +71,20 @@ async fn fetch_config(
     oauth2_metadata_url: &Url,
     http_client: &Client,
 ) -> anyhow::Result<OidcConfig> {
-    let Ok(response) = http_client.get(oauth2_metadata_url.clone()).send().await else {
-        bail!("Failed to fetch OAuth metadata");
-    };
+    let response = http_client
+        .get(oauth2_metadata_url.clone())
+        .send()
+        .await
+        .context("Failed to fetch OAuth metadata")?;
+    let status = response.status();
+    let response = response
+        .error_for_status()
+        .with_context(|| format!("OAuth2 metadata endpoint returned HTTP {status}"))?;
 
-    let Ok(oidc_config) = response.json().await else {
-        bail!("Invalid response from OAuth metadata URL");
-    };
+    let oidc_config = response
+        .json()
+        .await
+        .context("Invalid response from OAuth metadata URL")?;
 
     Ok(oidc_config)
 }
