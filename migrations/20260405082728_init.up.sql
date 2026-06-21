@@ -82,12 +82,13 @@ CREATE TABLE playlist (
     show_id uuid REFERENCES radio_show (id) ON DELETE CASCADE
 );
 
--- playlest : broadcast
--- 1 : 1
+-- playlist : broadcast
+-- 1 : N
 CREATE TABLE playlist_broadcast (
-    playlist_id uuid PRIMARY KEY REFERENCES playlist (id) ON DELETE CASCADE,
+    playlist_id uuid REFERENCES playlist (id) ON DELETE CASCADE,
     start bigint NOT NULL,
-    duration bigint NOT NULL
+    duration bigint NOT NULL,
+    PRIMARY KEY (playlist_id, start)
 );
 
 -- playlist : owner
