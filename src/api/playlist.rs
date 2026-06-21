@@ -124,6 +124,9 @@ enum UpdateResponse {
     #[oai(status = 200)]
     Ok(Json<StatusMessage>),
 
+    #[oai(status = 403)]
+    Forbidden(Json<ErrorMessage>),
+
     #[oai(status = 400)]
     Error(Json<ErrorMessage>),
 }
@@ -133,11 +136,11 @@ enum DeleteResponse {
     #[oai(status = 200)]
     Ok(Json<StatusMessage>),
 
+    #[oai(status = 401)]
+    Unauthorized(Json<ErrorMessage>),
+
     #[oai(status = 404)]
     NotFound(Json<ErrorMessage>),
-
-    #[oai(status = 400)]
-    Error(Json<ErrorMessage>),
 }
 
 pub struct PlaylistApi;
@@ -325,18 +328,27 @@ impl PlaylistApi {
         &self,
         Path(playlist_id): Path<Uuid>,
         Data(data): Data<&ApiData>,
-        auth: ApiAuthorization,
+        ApiAuthorization(bearer): ApiAuthorization,
     ) -> Result<DeleteResponse> {
+        let Ok(claims) = data.auth_state.authorize(bearer).await else {
+            return Ok(DeleteResponse::Unauthorized(Json(ErrorMessage {
+                error: "not authorized".to_string(),
+            })));
+        };
+        let Some(account_id) = claims.sub else {
+            return Ok(DeleteResponse::Unauthorized(Json(ErrorMessage {
+                error: "not authorized".to_string(),
+            })));
+        };
+
         let pg_pool = &data.pg_pool;
 
         let mut tx = pg_pool.begin().await.map_err(InternalServerError)?;
 
-        let account_id = "TODO";
-
         let playlist_id: Option<Uuid> = sqlx::query_as(
-            "SELECT id
+            "SELECT playlist_id
             FROM playlist_owner
-            WHERE playlist_id = $1 AND account_id = $2",
+            WHERE playlist_id = $1::uuid AND account_id = $2::uuid",
         )
         .bind(playlist_id)
         .bind(account_id)
