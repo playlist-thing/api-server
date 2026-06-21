@@ -1,7 +1,20 @@
-use anyhow::bail;
+use std::collections::HashSet;
+
+use anyhow::{Context, anyhow, bail};
+use jsonwebtoken::{Algorithm, decode, decode_header};
+use poem_openapi::auth::Bearer;
 use reqwest::Client;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use serde_with::{OneOrMany, formats::PreferMany, serde_as};
 use url::Url;
+
+use crate::auth::{
+    jwk::{default_allowed_algorithms, fetch_jwks, parse_jwk_alg},
+    validation::{ClaimsValidationSpec, create_validation},
+};
+
+mod jwk;
+mod validation;
 
 // Adapted from https://github.com/Dunklas/tower-oauth2-resource-server, licensed under MIT
 //
@@ -36,9 +49,22 @@ pub struct OidcConfig {
 
 #[derive(Clone)]
 pub struct AuthState {
-    oauth2_metadata_url: Url,
-    http_client: Client,
     oidc_config: OidcConfig,
+    allowed_algorithms: HashSet<Algorithm>,
+    claims_validation_spec: ClaimsValidationSpec,
+
+    http_client: Client,
+}
+
+#[serde_as]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Claims {
+    pub iss: Option<String>,
+    pub sub: Option<String>,
+    #[serde_as(as = "OneOrMany<_, PreferMany>")]
+    #[serde(default)]
+    pub aud: Vec<String>,
+    pub jti: Option<String>,
 }
 
 async fn fetch_config(
@@ -57,13 +83,70 @@ async fn fetch_config(
 }
 
 impl AuthState {
-    pub async fn new(oauth2_metadata_url: Url, http_client: Client) -> anyhow::Result<Self> {
+    pub async fn new(
+        oauth2_metadata_url: Url,
+        http_client: Client,
+        audiences: Vec<String>,
+    ) -> anyhow::Result<Self> {
         let oidc_config = fetch_config(&oauth2_metadata_url, &http_client).await?;
+        let _jwks = fetch_jwks(&oidc_config.jwks_uri, &http_client).await?;
+
+        let allowed_algorithms = default_allowed_algorithms();
+
+        let claims_validation_spec =
+            ClaimsValidationSpec::recommended_claims_spec(&audiences, &oidc_config);
 
         Ok(Self {
-            oauth2_metadata_url,
-            http_client,
             oidc_config,
+            allowed_algorithms,
+            claims_validation_spec,
+
+            http_client,
         })
+    }
+
+    pub async fn authorize(&self, bearer: Bearer) -> anyhow::Result<Claims> {
+        let token = bearer.token;
+
+        let header = decode_header(token.as_str()).context("Error parsing JWT")?;
+        let key_id = header.kid.ok_or(anyhow!("Error parsing JWT"))?;
+
+        let jwks = fetch_jwks(&self.oidc_config.jwks_uri, &self.http_client).await?;
+
+        let jwk_info = jwks.get(&key_id).context("Invalid Key ID")?;
+
+        let jwk_alg = match jwk_info.alg {
+            Some(jwk_alg) => {
+                if let Some(jwk_alg) = parse_jwk_alg(&jwk_alg) {
+                    Some(jwk_alg)
+                } else {
+                    bail!("Invalid JWK algorithm {}", jwk_alg);
+                }
+            }
+            None => None,
+        };
+
+        if let Some(jwk_alg) = jwk_alg
+            && jwk_alg != header.alg
+        {
+            bail!(
+                "Header algorithm {:?} mismatched with JWK algorithm {:?}",
+                header.alg,
+                jwk_alg
+            );
+        }
+
+        let validation_alg = jwk_alg.unwrap_or(header.alg);
+
+        if !self.allowed_algorithms.contains(&validation_alg) {
+            bail!("Algorithm {:?} is not supported", validation_alg);
+        }
+
+        let validation = create_validation(&validation_alg, &self.claims_validation_spec);
+
+        match decode(token.as_str(), &jwk_info.decoding_key, &validation) {
+            Ok(result) => Ok(result.claims),
+            Err(e) => bail!("validation failed due to {e}"),
+        }
     }
 }

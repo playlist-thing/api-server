@@ -11,7 +11,7 @@ use sqlx::postgres::PgPoolOptions;
 use playlist_thing_api::{ApiData, auth::AuthState, general, playlist};
 use url::Url;
 
-fn parse_cors_origins(value: &str) -> Vec<String> {
+fn parse_env_var_array(value: &str) -> Vec<String> {
     value
         .split(',')
         .map(|s| s.trim().to_string())
@@ -35,6 +35,7 @@ async fn async_main() -> Result<()> {
     let database_url = std::env::var("DATABASE_URL").context("No DATABASE_URL provided")?;
     let oauth2_metadata_url =
         std::env::var("OAUTH2_METADATA_URL").context("No OAUTH2_METADATA_URL provided")?;
+    let oauth2_audiences = std::env::var("OAUTH2_AUDIENCES").unwrap_or("".to_string());
     let cors_allowed_origins = std::env::var("CORS_ALLOWED_ORIGINS").unwrap_or("*".to_string());
 
     let pg_pool = PgPoolOptions::new().connect(&database_url).await?;
@@ -44,6 +45,7 @@ async fn async_main() -> Result<()> {
     let auth_state = AuthState::new(
         Url::parse(&oauth2_metadata_url).context("context")?,
         http_client,
+        parse_env_var_array(&oauth2_audiences),
     )
     .await?;
 
@@ -58,7 +60,7 @@ async fn async_main() -> Result<()> {
     let cors = if cors_allowed_origins == "*" {
         Cors::new()
     } else {
-        Cors::new().allow_origins(parse_cors_origins(&cors_allowed_origins))
+        Cors::new().allow_origins(parse_env_var_array(&cors_allowed_origins))
     };
 
     let route = Route::new()
