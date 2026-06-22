@@ -6,7 +6,8 @@ CREATE TABLE radio_station (
     id uuid PRIMARY KEY,
     name text NOT NULL,
     slug text NOT NULL UNIQUE,
-    description text NOT NULL
+    description text NOT NULL,
+    public boolean NOT NULL
 );
 
 -- radio station : owner
@@ -52,7 +53,8 @@ CREATE TABLE radio_show (
     name text NOT NULL,
     slug text NOT NULL UNIQUE,
     description text NOT NULL,
-    station_id uuid REFERENCES radio_station (id) ON DELETE CASCADE
+    station_id uuid REFERENCES radio_station (id) ON DELETE CASCADE,
+    public boolean NOT NULL
 );
 
 -- radio show : owner
@@ -128,7 +130,8 @@ CREATE TABLE dj (
     id uuid PRIMARY KEY,
     name text NOT NULL,
     slug text NOT NULL UNIQUE,
-    description text NOT NULL
+    description text NOT NULL,
+    public boolean NOT NULL
 );
 
 -- dj : owner
