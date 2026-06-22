@@ -8,6 +8,7 @@ use poem_openapi::{
     param::{Path, Query},
     payload::Json,
 };
+use sqlx::types::chrono::{DateTime, Utc};
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -81,20 +82,20 @@ struct Playlist {
     slug: String,
     description: String,
     public: bool,
-    broadcast: Option<Broadcast>,
-    created_at: i64,
-    last_modified_at: i64,
+    broadcasts: Vec<Broadcast>,
+    created_at: DateTime<Utc>,
+    last_modified_at: DateTime<Utc>,
 
     items: Vec<PlaylistItem>,
     queue: Vec<PlaylistItem>,
 
-    show_id: Option<Uuid>,
+    show_ids: Vec<Uuid>,
 
     dj_ids: Vec<Uuid>,
 }
 
-/// Redacted playlist data returned by /playlists API endpoint
-#[derive(Object)]
+/// Summarized playlist data returned by /playlists API endpoint
+#[derive(Object, sqlx::FromRow)]
 #[oai(rename_all = "camelCase")]
 struct PlaylistSummary {
     id: Uuid,
@@ -102,7 +103,7 @@ struct PlaylistSummary {
     name: String,
     slug: String,
     public: bool,
-    broadcast: Option<Broadcast>,
+    broadcast_start: Option<DateTime<Utc>>,
 
     show_id: Option<Uuid>,
 }
@@ -151,30 +152,19 @@ impl PlaylistApi {
     ) -> Result<Json<Vec<PlaylistSummary>>> {
         let pg_pool = &data.pg_pool;
 
-        #[derive(sqlx::FromRow)]
-        struct PlaylistQueryResult {
-            id: Uuid,
-            name: String,
-            slug: String,
-            public: bool,
-            broadcast_start: Option<i64>,
-            broadcast_duration: Option<i64>,
-            show_id: Option<Uuid>,
-        }
-
         let limit = limit.unwrap_or(20).max(MAX_PLAYLISTS_PER_PAGE);
         let offset = offset.unwrap_or(0);
 
-        let playlists: Vec<PlaylistQueryResult> = sqlx::query_as(
+        let playlists: Vec<PlaylistSummary> = sqlx::query_as(
             "SELECT
-                id, name, slug, public,
-                playlist_broadcast.start broadcast_start,
-                playlist_broadcast.duration broadcast_duration,
-                show_id
+                playlist.id, playlist.name, playlist.slug, playlist.public,
+                playlist_broadcast.start AS broadcast_start,
+                playlist_show.show_id AS show_id
             FROM playlist
             LEFT JOIN playlist_broadcast ON playlist.id = playlist_broadcast.playlist_id
+            LEFT JOIN playlist_show ON playlist.id = playlist_show.playlist_id
             WHERE public = TRUE
-            ORDER BY playlist.last_modified_at DESC
+            ORDER BY broadcast_start DESC
             LIMIT $1 OFFSET $2",
         )
         .bind(limit)
@@ -183,28 +173,7 @@ impl PlaylistApi {
         .await
         .map_err(InternalServerError)?;
 
-        Ok(Json(
-            playlists
-                .into_iter()
-                .map(|playlist| PlaylistSummary {
-                    id: playlist.id,
-                    name: playlist.name,
-                    slug: playlist.slug,
-                    public: playlist.public,
-                    broadcast: if let Some(broadcast_start) = playlist.broadcast_start {
-                        Some(Broadcast {
-                            start: broadcast_start,
-                            // Both columns are NOT NULL, so broadcast_start being present implies
-                            // broadcast_duration being present
-                            duration: playlist.broadcast_duration.unwrap(),
-                        })
-                    } else {
-                        None
-                    },
-                    show_id: playlist.show_id,
-                })
-                .collect(),
-        ))
+        Ok(Json(playlists))
     }
 
     #[oai(path = "/playlists/:id", method = "get")]
@@ -224,14 +193,13 @@ impl PlaylistApi {
             slug: String,
             description: String,
             public: bool,
-            created_at: i64,
-            last_modified_at: i64,
-            show_id: Option<Uuid>,
+            created_at: DateTime<Utc>,
+            last_modified_at: DateTime<Utc>,
         }
 
         let playlist: Option<PlaylistQueryResult> = sqlx::query_as(
             "SELECT name, slug, description, public,
-                created_at, last_modified_at, show_id
+                created_at, last_modified_at
             FROM playlist
             WHERE id = $1 AND public = TRUE",
         )
@@ -259,13 +227,26 @@ impl PlaylistApi {
         .map(|(x,)| x)
         .collect();
 
-        let broadcast: Option<Broadcast> = sqlx::query_as(
+        let show_ids: Vec<Uuid> = sqlx::query_as(
+            "SELECT show_id
+                FROM playlist_show
+                WHERE playlist_id = $1",
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(InternalServerError)?
+        .into_iter()
+        .map(|(x,)| x)
+        .collect();
+
+        let broadcasts: Vec<Broadcast> = sqlx::query_as(
             "SELECT start, duration
                 FROM playlist_broadcast
                 WHERE playlist_id = $1",
         )
         .bind(id)
-        .fetch_optional(&mut *tx)
+        .fetch_all(&mut *tx)
         .await
         .map_err(InternalServerError)?;
 
@@ -305,12 +286,12 @@ impl PlaylistApi {
             slug: playlist.slug,
             description: playlist.description,
             public: playlist.public,
-            broadcast,
+            broadcasts,
             created_at: playlist.created_at,
             last_modified_at: playlist.last_modified_at,
             items,
             queue: queue_items,
-            show_id: playlist.show_id,
+            show_ids,
             dj_ids,
         })))
     }
