@@ -15,10 +15,12 @@ use uuid::Uuid;
 const MAX_PLAYLISTS_PER_PAGE: i64 = 100;
 
 #[derive(Object, serde::Deserialize)]
+#[oai(rename_all = "camelCase")]
 struct BasePlaylistItem {
     id: u64,
     seconds: u32,
-    notes: String,
+    internal_notes: String,
+    public_notes: String,
 }
 
 #[derive(Object, serde::Deserialize)]
@@ -103,6 +105,7 @@ struct PlaylistSummary {
     name: String,
     slug: String,
     public: bool,
+
     broadcast_start: Option<DateTime<Utc>>,
 
     show_id: Option<Uuid>,
