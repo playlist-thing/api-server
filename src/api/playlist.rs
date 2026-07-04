@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 const MAX_PLAYLISTS_PER_PAGE: i64 = 100;
 
-#[derive(Object, serde::Deserialize)]
+#[derive(Object, serde::Deserialize, serde::Serialize)]
 #[oai(rename_all = "camelCase")]
 #[serde(rename_all = "camelCase")]
 struct BasePlaylistItem {
@@ -23,7 +23,7 @@ struct BasePlaylistItem {
     public_notes: String,
 }
 
-#[derive(Object, serde::Deserialize)]
+#[derive(Object, serde::Deserialize, serde::Serialize)]
 struct SongMetadata {
     artist: String,
     title: String,
@@ -34,7 +34,7 @@ struct SongMetadata {
     attributes: HashMap<String, String>,
 }
 
-#[derive(Object, serde::Deserialize)]
+#[derive(Object, serde::Deserialize, serde::Serialize)]
 struct Song {
     #[oai(flatten)]
     #[serde(flatten)]
@@ -43,14 +43,14 @@ struct Song {
     content: SongMetadata,
 }
 
-#[derive(Object, serde::Deserialize)]
+#[derive(Object, serde::Deserialize, serde::Serialize)]
 struct AirBreak {
     #[oai(flatten)]
     #[serde(flatten)]
     base: BasePlaylistItem,
 }
 
-#[derive(Object, serde::Deserialize)]
+#[derive(Object, serde::Deserialize, serde::Serialize)]
 struct AirBreakWithBackgroundMusic {
     #[oai(flatten)]
     #[serde(flatten)]
@@ -59,7 +59,7 @@ struct AirBreakWithBackgroundMusic {
     content: SongMetadata,
 }
 
-#[derive(Union, serde::Deserialize)]
+#[derive(Union, serde::Deserialize, serde::Serialize)]
 #[oai(discriminator_name = "tag")]
 #[serde(tag = "tag")]
 enum PlaylistItem {
@@ -74,7 +74,7 @@ struct Broadcast {
     duration: i64,
 }
 
-/// Playlist data returned by /playlists/:id API endpoint
+/// Playlist data returned and ingested by /playlists/:id API endpoint
 #[derive(Object)]
 #[oai(rename_all = "camelCase")]
 struct Playlist {
@@ -123,6 +123,9 @@ enum GetResponse {
 enum UpdateResponse {
     #[oai(status = 200)]
     Ok(Json<StatusMessage>),
+
+    #[oai(status = 401)]
+    Unauthorized(Json<ErrorMessage>),
 
     #[oai(status = 403)]
     Forbidden(Json<ErrorMessage>),
@@ -306,7 +309,7 @@ impl PlaylistApi {
         id: Path<Uuid>,
         playlist: Json<Playlist>,
         Data(data): Data<&ApiData>,
-        auth: ApiAuthorization,
+        ApiAuthorization(bearer): ApiAuthorization,
     ) -> Result<UpdateResponse> {
         if id.0 != playlist.id {
             return Ok(UpdateResponse::Error(Json(ErrorMessage {
@@ -314,13 +317,135 @@ impl PlaylistApi {
             })));
         }
 
-        let api_key = auth.0.token;
-        println!("api_key: {}", api_key);
+        let Ok(claims) = data.auth_state.authorize(bearer).await else {
+            return Ok(UpdateResponse::Unauthorized(Json(ErrorMessage {
+                error: "not authorized".to_string(),
+            })));
+        };
+        let Some(account_id) = claims.sub else {
+            return Ok(UpdateResponse::Unauthorized(Json(ErrorMessage {
+                error: "not authorized".to_string(),
+            })));
+        };
 
-        todo!()
-        // Ok(Json(StatusMessage {
-        //     status: "OK".to_string(),
-        // }))
+        let pg_pool = &data.pg_pool;
+
+        let mut tx = pg_pool.begin().await.map_err(InternalServerError)?;
+
+        let authorized: bool = sqlx::query_scalar(
+            "SELECT
+                NOT EXISTS (SELECT 1 FROM playlist WHERE id = $1::uuid)
+                OR EXISTS (SELECT 1 FROM playlist_owner WHERE playlist_id = $1::uuid AND account_id = $2::uuid)",
+        )
+        .bind(playlist.id)
+        .bind(&account_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(InternalServerError)?;
+
+        if !authorized {
+            return Ok(UpdateResponse::Forbidden(Json(ErrorMessage {
+                error: "not authorized".to_string(),
+            })));
+        }
+
+        sqlx::query("DELETE FROM playlist WHERE id = $1::uuid")
+            .bind(playlist.id)
+            .execute(&mut *tx)
+            .await
+            .map_err(InternalServerError)?;
+
+        sqlx::query(
+            "INSERT INTO playlist (id, name, slug, description, public, created_at, last_modified_at)
+             VALUES ($1::uuid, $2, $3, $4, $5, $6, $7)",
+        )
+        .bind(playlist.id)
+        .bind(&playlist.name)
+        .bind(&playlist.slug)
+        .bind(&playlist.description)
+        .bind(playlist.public)
+        .bind(&playlist.created_at)
+        .bind(&playlist.last_modified_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(InternalServerError)?;
+
+        sqlx::query("INSERT INTO account (id) VALUES ($1::uuid) ON CONFLICT (id) DO NOTHING")
+            .bind(&account_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(InternalServerError)?;
+
+        sqlx::query(
+            "INSERT INTO playlist_owner (playlist_id, account_id) VALUES ($1::uuid, $2::uuid)",
+        )
+        .bind(playlist.id)
+        .bind(&account_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(InternalServerError)?;
+
+        for broadcast in &playlist.broadcasts {
+            sqlx::query(
+                "INSERT INTO playlist_broadcast (playlist_id, start, duration) VALUES ($1::uuid, $2, $3)",
+            )
+            .bind(playlist.id)
+            .bind(broadcast.start)
+            .bind(broadcast.duration)
+            .execute(&mut *tx)
+            .await
+            .map_err(InternalServerError)?;
+        }
+
+        for show_id in &playlist.show_ids {
+            sqlx::query(
+                "INSERT INTO playlist_show (playlist_id, show_id) VALUES ($1::uuid, $2::uuid)",
+            )
+            .bind(playlist.id)
+            .bind(show_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(InternalServerError)?;
+        }
+
+        for dj_id in &playlist.dj_ids {
+            sqlx::query("INSERT INTO playlist_dj (playlist_id, dj_id) VALUES ($1::uuid, $2::uuid)")
+                .bind(playlist.id)
+                .bind(dj_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(InternalServerError)?;
+        }
+
+        for (position, item) in playlist.items.iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO playlist_item (playlist_id, content, playlist_position) VALUES ($1::uuid, $2, $3)",
+            )
+            .bind(playlist.id)
+            .bind(sqlx::types::Json(item))
+            .bind(position as i64)
+            .execute(&mut *tx)
+            .await
+            .map_err(InternalServerError)?;
+        }
+
+        for (position, item) in playlist.queue.iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO playlist_queue_item (playlist_id, content, playlist_position) VALUES ($1::uuid, $2, $3)",
+            )
+            .bind(playlist.id)
+            .bind(sqlx::types::Json(item))
+            .bind(position as i64)
+            .execute(&mut *tx)
+            .await
+            .map_err(InternalServerError)?;
+        }
+
+        tx.commit().await.map_err(InternalServerError)?;
+
+        Ok(UpdateResponse::Ok(Json(StatusMessage {
+            status: "OK".to_string(),
+        })))
     }
 
     #[oai(path = "/playlists/:id", method = "delete")]
@@ -368,6 +493,8 @@ impl PlaylistApi {
             .execute(&mut *tx)
             .await
             .map_err(InternalServerError)?;
+
+        tx.commit().await.map_err(InternalServerError)?;
 
         Ok(DeleteResponse::Ok(Json(StatusMessage {
             status: "OK".to_string(),
