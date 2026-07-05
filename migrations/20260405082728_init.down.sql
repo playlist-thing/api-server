@@ -30,10 +30,6 @@ DROP TABLE radio_show;
 
 DROP TABLE radio_station_link;
 
-DROP TABLE domain_verification_manual;
-
-DROP TABLE domain_verification_automatic;
-
 DROP TABLE radio_station_domain;
 
 DROP TABLE radio_station_owner;
