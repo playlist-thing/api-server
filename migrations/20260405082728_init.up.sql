@@ -13,21 +13,21 @@ CREATE TABLE radio_station (
 -- radio station : owner
 -- N : M
 CREATE TABLE radio_station_owner (
-    station_id uuid NOT NULL REFERENCES radio_station (id) ON DELETE CASCADE,
-    account_id uuid NOT NULL REFERENCES account (id) ON DELETE CASCADE,
+    station_id uuid REFERENCES radio_station (id) ON DELETE CASCADE,
+    account_id uuid REFERENCES account (id) ON DELETE CASCADE,
     PRIMARY KEY (station_id, account_id)
 );
 
 -- radio station : domain
 -- 1 : N
 CREATE TABLE radio_station_domain (
-    domain_name text NOT NULL,
+    domain_name text,
     station_id uuid NOT NULL REFERENCES radio_station (id) ON DELETE CASCADE,
     PRIMARY KEY (domain_name)
 );
 
 CREATE TABLE domain_verification_automatic (
-    domain_name text NOT NULL REFERENCES radio_station_domain (domain_name) ON DELETE CASCADE,
+    domain_name text REFERENCES radio_station_domain (domain_name) ON DELETE CASCADE,
     authentication_code text NOT NULL,
     last_check_at uuid NOT NULL,
     last_successful_check_at uuid NOT NULL,
@@ -35,7 +35,7 @@ CREATE TABLE domain_verification_automatic (
 );
 
 CREATE TABLE domain_verification_manual (
-    domain_name text NOT NULL REFERENCES radio_station_domain (domain_name) ON DELETE CASCADE,
+    domain_name text REFERENCES radio_station_domain (domain_name) ON DELETE CASCADE,
     verified_at uuid NOT NULL,
     PRIMARY KEY (domain_name)
 );
@@ -43,9 +43,9 @@ CREATE TABLE domain_verification_manual (
 -- radio station : link
 -- N : M
 CREATE TABLE radio_station_link (
-    url text NOT NULL,
-    station_id uuid NOT NULL REFERENCES radio_station (id) ON DELETE CASCADE,
-    PRIMARY KEY (url, station_id)
+    station_id uuid REFERENCES radio_station (id) ON DELETE CASCADE,
+    url text,
+    PRIMARY KEY (station_id, url)
 );
 
 CREATE TABLE radio_show (
@@ -60,17 +60,17 @@ CREATE TABLE radio_show (
 -- radio show : owner
 -- N : M
 CREATE TABLE radio_show_owner (
-    show_id uuid NOT NULL REFERENCES radio_show (id) ON DELETE CASCADE,
-    account_id uuid NOT NULL REFERENCES account (id) ON DELETE CASCADE,
+    show_id uuid REFERENCES radio_show (id) ON DELETE CASCADE,
+    account_id uuid REFERENCES account (id) ON DELETE CASCADE,
     PRIMARY KEY (show_id, account_id)
 );
 
 -- radio show : link
 -- N : M
 CREATE TABLE radio_show_link (
-    url text NOT NULL,
-    show_id uuid NOT NULL REFERENCES radio_show (id) ON DELETE CASCADE,
-    PRIMARY KEY (url, show_id)
+    show_id uuid REFERENCES radio_show (id) ON DELETE CASCADE,
+    url text,
+    PRIMARY KEY (show_id, url)
 );
 
 CREATE TABLE playlist (
@@ -95,24 +95,24 @@ CREATE TABLE playlist_show (
 -- 1 : N
 CREATE TABLE playlist_broadcast (
     playlist_id uuid REFERENCES playlist (id) ON DELETE CASCADE,
-    start timestamp with time zone NOT NULL,
-    duration timestamp with time zone NOT NULL,
+    start timestamp with time zone,
+    duration bigint NOT NULL,
     PRIMARY KEY (playlist_id, start)
 );
 
 -- playlist : owner
 -- N : M
 CREATE TABLE playlist_owner (
-    playlist_id uuid NOT NULL REFERENCES playlist (id) ON DELETE CASCADE,
-    account_id uuid NOT NULL REFERENCES account (id) ON DELETE CASCADE,
+    playlist_id uuid REFERENCES playlist (id) ON DELETE CASCADE,
+    account_id uuid REFERENCES account (id) ON DELETE CASCADE,
     PRIMARY KEY (playlist_id, account_id)
 );
 
 -- playlist : item
 -- 1 : N
 CREATE TABLE playlist_item (
-    playlist_id uuid NOT NULL REFERENCES playlist (id) ON DELETE CASCADE,
-    playlist_position integer NOT NULL,
+    playlist_id uuid REFERENCES playlist (id) ON DELETE CASCADE,
+    playlist_position integer,
     content jsonb NOT NULL,
     PRIMARY KEY (playlist_id, playlist_position)
 );
@@ -120,8 +120,8 @@ CREATE TABLE playlist_item (
 -- playlist : queue item
 -- 1 : N
 CREATE TABLE playlist_queue_item (
-    playlist_id uuid NOT NULL REFERENCES playlist (id) ON DELETE CASCADE,
-    playlist_position integer NOT NULL,
+    playlist_id uuid REFERENCES playlist (id) ON DELETE CASCADE,
+    playlist_position integer,
     content jsonb NOT NULL,
     PRIMARY KEY (playlist_id, playlist_position)
 );
@@ -137,17 +137,17 @@ CREATE TABLE dj (
 -- dj : owner
 -- N : M
 CREATE TABLE dj_owner (
-    dj_id uuid NOT NULL REFERENCES dj (id) ON DELETE CASCADE,
-    account_id uuid NOT NULL REFERENCES account (id) ON DELETE CASCADE,
+    dj_id uuid REFERENCES dj (id) ON DELETE CASCADE,
+    account_id uuid REFERENCES account (id) ON DELETE CASCADE,
     PRIMARY KEY (dj_id, account_id)
 );
 
 -- dj : link
 -- N : M
 CREATE TABLE dj_link (
-    url text NOT NULL,
-    dj_id uuid NOT NULL REFERENCES dj (id) ON DELETE CASCADE,
-    PRIMARY KEY (url, dj_id)
+    dj_id uuid REFERENCES dj (id) ON DELETE CASCADE,
+    url text,
+    PRIMARY KEY (dj_id, url)
 );
 
 -- radio station : dj
