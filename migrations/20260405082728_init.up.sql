@@ -26,20 +26,6 @@ CREATE TABLE radio_station_domain (
     PRIMARY KEY (domain_name)
 );
 
-CREATE TABLE domain_verification_automatic (
-    domain_name text REFERENCES radio_station_domain (domain_name) ON DELETE CASCADE,
-    authentication_code text NOT NULL,
-    last_check_at uuid NOT NULL,
-    last_successful_check_at uuid NOT NULL,
-    PRIMARY KEY (domain_name)
-);
-
-CREATE TABLE domain_verification_manual (
-    domain_name text REFERENCES radio_station_domain (domain_name) ON DELETE CASCADE,
-    verified_at uuid NOT NULL,
-    PRIMARY KEY (domain_name)
-);
-
 -- radio station : link
 -- N : M
 CREATE TABLE radio_station_link (
