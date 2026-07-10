@@ -16,6 +16,7 @@ const MAX_PLAYLISTS_PER_PAGE: i64 = 100;
 
 #[derive(Object, serde::Deserialize)]
 #[oai(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 struct BasePlaylistItem {
     id: u64,
     seconds: u32,
@@ -104,7 +105,6 @@ struct PlaylistSummary {
 
     name: String,
     slug: String,
-    public: bool,
 
     broadcast_start: Option<DateTime<Utc>>,
 
@@ -146,10 +146,9 @@ pub struct PlaylistApi;
 #[OpenApi(tag = "ApiTags::Playlists")]
 impl PlaylistApi {
     #[oai(path = "/playlists", method = "get")]
-    async fn get_all(
+    async fn list_public(
         &self,
         Data(data): Data<&ApiData>,
-        auth: ApiOptionalAuthorization,
         Query(limit): Query<Option<i64>>,
         Query(offset): Query<Option<i64>>,
     ) -> Result<Json<Vec<PlaylistSummary>>> {
@@ -160,7 +159,7 @@ impl PlaylistApi {
 
         let playlists: Vec<PlaylistSummary> = sqlx::query_as(
             "SELECT
-                playlist.id, playlist.name, playlist.slug, playlist.public,
+                playlist.id, playlist.name, playlist.slug,
                 playlist_broadcast.start AS broadcast_start,
                 playlist_show.show_id AS show_id
             FROM playlist
