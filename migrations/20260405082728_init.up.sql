@@ -39,8 +39,15 @@ CREATE TABLE radio_show (
     name text NOT NULL,
     slug text NOT NULL UNIQUE,
     description text NOT NULL,
-    station_id uuid REFERENCES radio_station (id) ON DELETE CASCADE,
     public boolean NOT NULL
+);
+
+-- radio show : radio station
+-- N : M
+CREATE TABLE radio_show_station (
+    show_id uuid REFERENCES radio_show (id) ON DELETE CASCADE,
+    station_id uuid REFERENCES radio_station (id) ON DELETE CASCADE,
+    PRIMARY KEY (show_id, station_id)
 );
 
 -- radio show : owner
