@@ -5,7 +5,7 @@ CREATE TABLE account (
 CREATE TABLE radio_station (
     id uuid PRIMARY KEY,
     name text NOT NULL,
-    slug text NOT NULL UNIQUE,
+    slug text UNIQUE,
     description text NOT NULL,
     public boolean NOT NULL
 );
@@ -37,7 +37,7 @@ CREATE TABLE radio_station_link (
 CREATE TABLE radio_show (
     id uuid PRIMARY KEY,
     name text NOT NULL,
-    slug text NOT NULL UNIQUE,
+    slug text UNIQUE,
     description text NOT NULL,
     public boolean NOT NULL
 );
@@ -69,7 +69,7 @@ CREATE TABLE radio_show_link (
 CREATE TABLE playlist (
     id uuid PRIMARY KEY,
     name text NOT NULL,
-    slug text NOT NULL,
+    slug text UNIQUE,
     description text NOT NULL,
     public boolean NOT NULL,
     created_at timestamp with time zone NOT NULL,
@@ -122,7 +122,7 @@ CREATE TABLE playlist_queue_item (
 CREATE TABLE dj (
     id uuid PRIMARY KEY,
     name text NOT NULL,
-    slug text NOT NULL UNIQUE,
+    slug text UNIQUE,
     description text NOT NULL,
     public boolean NOT NULL
 );
