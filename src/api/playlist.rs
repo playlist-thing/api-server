@@ -18,7 +18,6 @@ const MAX_PLAYLISTS_PER_PAGE: i64 = 100;
 #[oai(rename_all = "camelCase")]
 #[serde(rename_all = "camelCase")]
 struct BasePlaylistItem {
-    id: u64,
     seconds: u32,
     internal_notes: String,
     public_notes: String,
@@ -71,7 +70,7 @@ enum PlaylistItem {
 
 #[derive(Object, sqlx::FromRow)]
 struct Broadcast {
-    start: i64,
+    start: DateTime<Utc>,
     duration: i64,
 }
 
