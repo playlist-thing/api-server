@@ -43,7 +43,7 @@ async fn async_main() -> Result<()> {
 
     let http_client = reqwest::Client::new();
     let auth_state = AuthState::new(
-        Url::parse(&oauth2_metadata_url).context("context")?,
+        Url::parse(&oauth2_metadata_url).context("Invalid OAUTH2_METADATA_URL")?,
         http_client,
         parse_env_var_array(&oauth2_audiences),
     )
