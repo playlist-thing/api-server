@@ -74,7 +74,7 @@ struct Broadcast {
     duration: i64,
 }
 
-/// Playlist data returned and ingested by /playlists/:id API endpoint
+/// Playlist data returned and ingested by /playlists/:id API endpoint when authenticated
 #[derive(Object)]
 #[oai(rename_all = "camelCase")]
 struct Playlist {
@@ -96,6 +96,30 @@ struct Playlist {
     dj_ids: Vec<Uuid>,
 }
 
+/// Playlist data returned by /playlists/:id API endpoint when not authenticated
+#[derive(Object)]
+#[oai(rename_all = "camelCase")]
+struct PublicPlaylist {
+    id: Uuid,
+
+    name: String,
+    slug: String,
+    description: String,
+    broadcasts: Vec<Broadcast>,
+
+    items: Vec<PlaylistItem>,
+
+    show_ids: Vec<Uuid>,
+
+    dj_ids: Vec<Uuid>,
+}
+
+#[derive(Union)]
+enum MaybePublicPlaylist {
+    Playlist(Playlist),
+    PublicPlaylist(PublicPlaylist),
+}
+
 /// Summarized playlist data returned by /playlists API endpoint
 #[derive(Object, sqlx::FromRow)]
 #[oai(rename_all = "camelCase")]
@@ -113,7 +137,10 @@ struct PlaylistSummary {
 #[derive(ApiResponse)]
 enum GetResponse {
     #[oai(status = 200)]
-    Playlist(Json<Playlist>),
+    Playlist(Json<MaybePublicPlaylist>),
+
+    #[oai(status = 401)]
+    Unauthorized(Json<ErrorMessage>),
 
     #[oai(status = 404)]
     NotFound(Json<ErrorMessage>),
@@ -156,6 +183,7 @@ impl PlaylistApi {
         Data(data): Data<&ApiData>,
         Query(limit): Query<Option<i64>>,
         Query(offset): Query<Option<i64>>,
+        auth: ApiOptionalAuthorization,
     ) -> Result<Json<Vec<PlaylistSummary>>> {
         let pg_pool = &data.pg_pool;
 
@@ -190,117 +218,237 @@ impl PlaylistApi {
         Data(data): Data<&ApiData>,
         auth: ApiOptionalAuthorization,
     ) -> Result<GetResponse> {
+        let account_id = match auth {
+            ApiOptionalAuthorization::ApiAuthorization(ApiAuthorization(bearer)) => {
+                let Ok(claims) = data.auth_state.authorize(bearer).await else {
+                    return Ok(GetResponse::Unauthorized(Json(ErrorMessage {
+                        error: "not authorized".to_string(),
+                    })));
+                };
+                let Some(account_id) = claims.sub else {
+                    return Ok(GetResponse::Unauthorized(Json(ErrorMessage {
+                        error: "not authorized".to_string(),
+                    })));
+                };
+
+                Some(account_id)
+            }
+            ApiOptionalAuthorization::NoAuth => None,
+        };
+
         let pg_pool = &data.pg_pool;
 
         let mut tx = pg_pool.begin().await.map_err(InternalServerError)?;
 
-        #[derive(sqlx::FromRow)]
-        struct PlaylistQueryResult {
-            name: String,
-            slug: String,
-            description: String,
-            public: bool,
-            created_at: DateTime<Utc>,
-            last_modified_at: DateTime<Utc>,
-        }
+        let authorized = if let Some(account_id) = account_id {
+            let authorized: bool = sqlx::query_scalar(
+                "SELECT
+                    EXISTS (SELECT 1 FROM playlist_owner WHERE playlist_id = $1::uuid AND account_id = $2::uuid)",
+            )
+            .bind(id)
+            .bind(&account_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(InternalServerError)?;
 
-        let playlist: Option<PlaylistQueryResult> = sqlx::query_as(
-            "SELECT name, slug, description, public,
-                created_at, last_modified_at
-            FROM playlist
-            WHERE id = $1 AND public = TRUE",
-        )
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(InternalServerError)?;
-
-        let Some(playlist) = playlist else {
-            return Ok(GetResponse::NotFound(Json(ErrorMessage {
-                error: "playlist not found".to_string(),
-            })));
+            authorized
+        } else {
+            false
         };
 
-        let dj_ids: Vec<Uuid> = sqlx::query_as(
-            "SELECT dj_id
-                FROM playlist_dj
-                WHERE playlist_id = $1",
-        )
-        .bind(id)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(InternalServerError)?
-        .into_iter()
-        .map(|(x,)| x)
-        .collect();
+        if authorized {
+            #[derive(sqlx::FromRow)]
+            struct PlaylistQueryResult {
+                name: String,
+                slug: String,
+                description: String,
+                public: bool,
+                created_at: DateTime<Utc>,
+                last_modified_at: DateTime<Utc>,
+            }
 
-        let show_ids: Vec<Uuid> = sqlx::query_as(
-            "SELECT show_id
-                FROM playlist_show
-                WHERE playlist_id = $1",
-        )
-        .bind(id)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(InternalServerError)?
-        .into_iter()
-        .map(|(x,)| x)
-        .collect();
+            let playlist: PlaylistQueryResult = sqlx::query_as(
+                "SELECT name, slug, description, public,
+                    created_at, last_modified_at
+                FROM playlist
+                WHERE id = $1 AND public = TRUE",
+            )
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(InternalServerError)?;
 
-        let broadcasts: Vec<Broadcast> = sqlx::query_as(
-            "SELECT start, duration
-                FROM playlist_broadcast
-                WHERE playlist_id = $1",
-        )
-        .bind(id)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(InternalServerError)?;
+            let dj_ids: Vec<Uuid> = sqlx::query_as(
+                "SELECT dj_id
+                    FROM playlist_dj
+                    WHERE playlist_id = $1",
+            )
+            .bind(id)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(InternalServerError)?
+            .into_iter()
+            .map(|(x,)| x)
+            .collect();
 
-        let items: Vec<PlaylistItem> = sqlx::query_as(
-            "SELECT content
-                FROM playlist_item
-                WHERE playlist_id = $1
-                ORDER BY playlist_position",
-        )
-        .bind(id)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(InternalServerError)?
-        .into_iter()
-        .map(|(sqlx::types::Json(x),)| x)
-        .collect();
+            let show_ids: Vec<Uuid> = sqlx::query_as(
+                "SELECT show_id
+                    FROM playlist_show
+                    WHERE playlist_id = $1",
+            )
+            .bind(id)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(InternalServerError)?
+            .into_iter()
+            .map(|(x,)| x)
+            .collect();
 
-        let queue_items: Vec<PlaylistItem> = sqlx::query_as(
-            "SELECT content
-                FROM playlist_queue_item
-                WHERE playlist_id = $1
-                ORDER BY playlist_position",
-        )
-        .bind(id)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(InternalServerError)?
-        .into_iter()
-        .map(|(sqlx::types::Json(x),)| x)
-        .collect();
+            let broadcasts: Vec<Broadcast> = sqlx::query_as(
+                "SELECT start, duration
+                    FROM playlist_broadcast
+                    WHERE playlist_id = $1",
+            )
+            .bind(id)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(InternalServerError)?;
 
-        tx.commit().await.map_err(InternalServerError)?;
+            let items: Vec<PlaylistItem> = sqlx::query_as(
+                "SELECT content
+                    FROM playlist_item
+                    WHERE playlist_id = $1
+                    ORDER BY playlist_position",
+            )
+            .bind(id)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(InternalServerError)?
+            .into_iter()
+            .map(|(sqlx::types::Json(x),)| x)
+            .collect();
 
-        Ok(GetResponse::Playlist(Json(Playlist {
-            id,
-            name: playlist.name,
-            slug: playlist.slug,
-            description: playlist.description,
-            public: playlist.public,
-            broadcasts,
-            created_at: playlist.created_at,
-            last_modified_at: playlist.last_modified_at,
-            items,
-            queue: queue_items,
-            show_ids,
-            dj_ids,
-        })))
+            let queue_items: Vec<PlaylistItem> = sqlx::query_as(
+                "SELECT content
+                    FROM playlist_queue_item
+                    WHERE playlist_id = $1
+                    ORDER BY playlist_position",
+            )
+            .bind(id)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(InternalServerError)?
+            .into_iter()
+            .map(|(sqlx::types::Json(x),)| x)
+            .collect();
+
+            tx.commit().await.map_err(InternalServerError)?;
+
+            let playlist = Playlist {
+                id,
+                name: playlist.name,
+                slug: playlist.slug,
+                description: playlist.description,
+                public: playlist.public,
+                broadcasts,
+                created_at: playlist.created_at,
+                last_modified_at: playlist.last_modified_at,
+                items,
+                queue: queue_items,
+                show_ids,
+                dj_ids,
+            };
+            let result = MaybePublicPlaylist::Playlist(playlist);
+            Ok(GetResponse::Playlist(Json(result)))
+        } else {
+            #[derive(sqlx::FromRow)]
+            struct PlaylistQueryResult {
+                name: String,
+                slug: String,
+                description: String,
+            }
+
+            let playlist: Option<PlaylistQueryResult> = sqlx::query_as(
+                "SELECT name, slug, description
+                FROM playlist
+                WHERE id = $1 AND public = TRUE",
+            )
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(InternalServerError)?;
+
+            let Some(playlist) = playlist else {
+                return Ok(GetResponse::NotFound(Json(ErrorMessage {
+                    error: "playlist not found".to_string(),
+                })));
+            };
+
+            let dj_ids: Vec<Uuid> = sqlx::query_as(
+                "SELECT dj_id
+                    FROM playlist_dj
+                    WHERE playlist_id = $1",
+            )
+            .bind(id)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(InternalServerError)?
+            .into_iter()
+            .map(|(x,)| x)
+            .collect();
+
+            let show_ids: Vec<Uuid> = sqlx::query_as(
+                "SELECT show_id
+                    FROM playlist_show
+                    WHERE playlist_id = $1",
+            )
+            .bind(id)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(InternalServerError)?
+            .into_iter()
+            .map(|(x,)| x)
+            .collect();
+
+            let broadcasts: Vec<Broadcast> = sqlx::query_as(
+                "SELECT start, duration
+                    FROM playlist_broadcast
+                    WHERE playlist_id = $1",
+            )
+            .bind(id)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(InternalServerError)?;
+
+            let items: Vec<PlaylistItem> = sqlx::query_as(
+                "SELECT content
+                    FROM playlist_item
+                    WHERE playlist_id = $1
+                    ORDER BY playlist_position",
+            )
+            .bind(id)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(InternalServerError)?
+            .into_iter()
+            .map(|(sqlx::types::Json(x),)| x)
+            .collect();
+
+            tx.commit().await.map_err(InternalServerError)?;
+
+            let public_playlist = PublicPlaylist {
+                id,
+                name: playlist.name,
+                slug: playlist.slug,
+                description: playlist.description,
+                broadcasts,
+                items,
+                show_ids,
+                dj_ids,
+            };
+            let result = MaybePublicPlaylist::PublicPlaylist(public_playlist);
+            Ok(GetResponse::Playlist(Json(result)))
+        }
     }
 
     #[oai(path = "/playlists/:id", method = "put")]
