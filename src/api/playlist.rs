@@ -120,10 +120,27 @@ enum MaybePublicPlaylist {
     PublicPlaylist(PublicPlaylist),
 }
 
-/// Summarized playlist data returned by /playlists API endpoint
+/// Summarized playlist data returned by /playlists API endpoint when authenticated
 #[derive(Object, sqlx::FromRow)]
 #[oai(rename_all = "camelCase")]
 struct PlaylistSummary {
+    id: Uuid,
+
+    name: String,
+    slug: String,
+    public: bool,
+    created_at: DateTime<Utc>,
+    last_modified_at: DateTime<Utc>,
+
+    broadcast_start: Option<DateTime<Utc>>,
+
+    show_id: Option<Uuid>,
+}
+
+/// Summarized playlist data returned by /playlists API endpoint when not authenticated
+#[derive(Object, sqlx::FromRow)]
+#[oai(rename_all = "camelCase")]
+struct PublicPlaylistSummary {
     id: Uuid,
 
     name: String,
@@ -132,6 +149,24 @@ struct PlaylistSummary {
     broadcast_start: Option<DateTime<Utc>>,
 
     show_id: Option<Uuid>,
+}
+
+#[derive(Union)]
+enum MaybePublicPlaylistSummary {
+    PlaylistSummary(PlaylistSummary),
+    PublicPlaylistSummary(PublicPlaylistSummary),
+}
+
+#[derive(ApiResponse)]
+enum ListResponse {
+    #[oai(status = 200)]
+    Playlists(Json<Vec<MaybePublicPlaylistSummary>>),
+
+    #[oai(status = 401)]
+    Unauthorized(Json<ErrorMessage>),
+
+    #[oai(status = 403)]
+    Forbidden(Json<ErrorMessage>),
 }
 
 #[derive(ApiResponse)]
@@ -178,37 +213,100 @@ pub struct PlaylistApi;
 #[OpenApi(tag = "ApiTags::Playlists")]
 impl PlaylistApi {
     #[oai(path = "/playlists", method = "get")]
-    async fn list_public(
+    async fn list(
         &self,
         Data(data): Data<&ApiData>,
         Query(limit): Query<Option<i64>>,
         Query(offset): Query<Option<i64>>,
+        Query(owner): Query<Option<Uuid>>,
         auth: ApiOptionalAuthorization,
-    ) -> Result<Json<Vec<PlaylistSummary>>> {
+    ) -> Result<ListResponse> {
+        let account_id = match auth {
+            ApiOptionalAuthorization::ApiAuthorization(ApiAuthorization(bearer)) => {
+                let Ok(claims) = data.auth_state.authorize(bearer).await else {
+                    return Ok(ListResponse::Unauthorized(Json(ErrorMessage {
+                        error: "not authorized".to_string(),
+                    })));
+                };
+                let Some(account_id) = claims.sub else {
+                    return Ok(ListResponse::Unauthorized(Json(ErrorMessage {
+                        error: "not authorized".to_string(),
+                    })));
+                };
+
+                Some(account_id)
+            }
+            ApiOptionalAuthorization::NoAuth => None,
+        };
+
         let pg_pool = &data.pg_pool;
 
         let limit = limit.unwrap_or(20).max(MAX_PLAYLISTS_PER_PAGE);
         let offset = offset.unwrap_or(0);
 
-        let playlists: Vec<PlaylistSummary> = sqlx::query_as(
-            "SELECT
-                playlist.id, playlist.name, playlist.slug,
-                playlist_broadcast.start AS broadcast_start,
-                playlist_show.show_id AS show_id
-            FROM playlist
-            LEFT JOIN playlist_broadcast ON playlist.id = playlist_broadcast.playlist_id
-            LEFT JOIN playlist_show ON playlist.id = playlist_show.playlist_id
-            WHERE public = TRUE
-            ORDER BY broadcast_start DESC
-            LIMIT $1 OFFSET $2",
-        )
-        .bind(limit)
-        .bind(offset)
-        .fetch_all(pg_pool)
-        .await
-        .map_err(InternalServerError)?;
+        if let Some(owner) = owner {
+            let authorized = if let Some(account_id) = account_id {
+                owner.to_string() == account_id
+            } else {
+                false
+            };
 
-        Ok(Json(playlists))
+            if !authorized {
+                return Ok(ListResponse::Forbidden(Json(ErrorMessage {
+                    error: "not authorized".to_string(),
+                })));
+            }
+
+            let playlists = sqlx::query_as(
+                "SELECT
+                    playlist.id, playlist.name, playlist.slug,
+                    playlist.public, playlist.created_at,
+                    playlist.last_modified_at,
+                    playlist_broadcast.start AS broadcast_start,
+                    playlist_show.show_id AS show_id
+                FROM playlist
+                LEFT JOIN playlist_broadcast ON playlist.id = playlist_broadcast.playlist_id
+                LEFT JOIN playlist_show ON playlist.id = playlist_show.playlist_id
+                LEFT JOIN playlist_owner ON playlist.id = playlist_owner.playlist_id
+                WHERE playlist_owner = $1::uuid
+                ORDER BY broadcast_start DESC
+                LIMIT $2 OFFSET $3",
+            )
+            .bind(owner)
+            .bind(limit)
+            .bind(offset)
+            .fetch_all(pg_pool)
+            .await
+            .map_err(InternalServerError)?
+            .into_iter()
+            .map(|x| MaybePublicPlaylistSummary::PlaylistSummary(x))
+            .collect();
+
+            Ok(ListResponse::Playlists(Json(playlists)))
+        } else {
+            let playlists = sqlx::query_as(
+                "SELECT
+                    playlist.id, playlist.name, playlist.slug,
+                    playlist_broadcast.start AS broadcast_start,
+                    playlist_show.show_id AS show_id
+                FROM playlist
+                LEFT JOIN playlist_broadcast ON playlist.id = playlist_broadcast.playlist_id
+                LEFT JOIN playlist_show ON playlist.id = playlist_show.playlist_id
+                WHERE public = TRUE
+                ORDER BY broadcast_start DESC
+                LIMIT $1 OFFSET $2",
+            )
+            .bind(limit)
+            .bind(offset)
+            .fetch_all(pg_pool)
+            .await
+            .map_err(InternalServerError)?
+            .into_iter()
+            .map(|x| MaybePublicPlaylistSummary::PublicPlaylistSummary(x))
+            .collect();
+
+            Ok(ListResponse::Playlists(Json(playlists)))
+        }
     }
 
     #[oai(path = "/playlists/:id", method = "get")]
