@@ -241,8 +241,8 @@ impl PlaylistApi {
 
         let pg_pool = &data.pg_pool;
 
-        let limit = limit.unwrap_or(20).max(MAX_PLAYLISTS_PER_PAGE);
-        let offset = offset.unwrap_or(0);
+        let limit = limit.unwrap_or(20).min(1).max(MAX_PLAYLISTS_PER_PAGE);
+        let offset = offset.unwrap_or(0).min(0);
 
         if let Some(owner) = owner {
             let authorized = if let Some(account_id) = account_id {
@@ -279,7 +279,7 @@ impl PlaylistApi {
             .await
             .map_err(InternalServerError)?
             .into_iter()
-            .map(|x| MaybePublicPlaylistSummary::PlaylistSummary(x))
+            .map(MaybePublicPlaylistSummary::PlaylistSummary)
             .collect();
 
             Ok(ListResponse::Playlists(Json(playlists)))
@@ -302,7 +302,7 @@ impl PlaylistApi {
             .await
             .map_err(InternalServerError)?
             .into_iter()
-            .map(|x| MaybePublicPlaylistSummary::PublicPlaylistSummary(x))
+            .map(MaybePublicPlaylistSummary::PublicPlaylistSummary)
             .collect();
 
             Ok(ListResponse::Playlists(Json(playlists)))
