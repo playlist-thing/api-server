@@ -268,7 +268,7 @@ impl PlaylistApi {
                 LEFT JOIN playlist_broadcast ON playlist.id = playlist_broadcast.playlist_id
                 LEFT JOIN playlist_show ON playlist.id = playlist_show.playlist_id
                 LEFT JOIN playlist_owner ON playlist.id = playlist_owner.playlist_id
-                WHERE playlist_owner = $1::uuid
+                WHERE playlist_owner.account_id = $1::uuid
                 ORDER BY broadcast_start DESC
                 LIMIT $2 OFFSET $3",
             )
