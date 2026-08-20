@@ -81,7 +81,7 @@ struct Playlist {
     id: Uuid,
 
     name: String,
-    slug: String,
+    slug: Option<String>,
     description: String,
     public: bool,
     broadcasts: Vec<Broadcast>,
@@ -103,7 +103,7 @@ struct PublicPlaylist {
     id: Uuid,
 
     name: String,
-    slug: String,
+    slug: Option<String>,
     description: String,
     broadcasts: Vec<Broadcast>,
 
@@ -127,7 +127,7 @@ struct PlaylistSummary {
     id: Uuid,
 
     name: String,
-    slug: String,
+    slug: Option<String>,
     public: bool,
     created_at: DateTime<Utc>,
     last_modified_at: DateTime<Utc>,
@@ -144,7 +144,7 @@ struct PublicPlaylistSummary {
     id: Uuid,
 
     name: String,
-    slug: String,
+    slug: Option<String>,
 
     broadcast_start: Option<DateTime<Utc>>,
 
@@ -358,7 +358,7 @@ impl PlaylistApi {
             #[derive(sqlx::FromRow)]
             struct PlaylistQueryResult {
                 name: String,
-                slug: String,
+                slug: Option<String>,
                 description: String,
                 public: bool,
                 created_at: DateTime<Utc>,
@@ -462,7 +462,7 @@ impl PlaylistApi {
             #[derive(sqlx::FromRow)]
             struct PlaylistQueryResult {
                 name: String,
-                slug: String,
+                slug: Option<String>,
                 description: String,
             }
 
