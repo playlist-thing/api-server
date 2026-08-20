@@ -7,7 +7,8 @@ CREATE TABLE radio_station (
     name text NOT NULL,
     slug text UNIQUE,
     description text NOT NULL,
-    public boolean NOT NULL
+    public boolean NOT NULL,
+    CONSTRAINT slug_not_empty CHECK (btrim(slug) <> '')
 );
 
 -- radio station : owner
@@ -39,7 +40,8 @@ CREATE TABLE radio_show (
     name text NOT NULL,
     slug text UNIQUE,
     description text NOT NULL,
-    public boolean NOT NULL
+    public boolean NOT NULL,
+    CONSTRAINT slug_not_empty CHECK (btrim(slug) <> '')
 );
 
 -- radio show : radio station
@@ -73,7 +75,8 @@ CREATE TABLE playlist (
     description text NOT NULL,
     public boolean NOT NULL,
     created_at timestamp with time zone NOT NULL,
-    last_modified_at timestamp with time zone NOT NULL
+    last_modified_at timestamp with time zone NOT NULL,
+    CONSTRAINT slug_not_empty CHECK (btrim(slug) <> '')
 );
 
 -- playlist : show
@@ -124,7 +127,8 @@ CREATE TABLE dj (
     name text NOT NULL,
     slug text UNIQUE,
     description text NOT NULL,
-    public boolean NOT NULL
+    public boolean NOT NULL,
+    CONSTRAINT slug_not_empty CHECK (btrim(slug) <> '')
 );
 
 -- dj : owner
