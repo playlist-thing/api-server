@@ -1,5 +1,5 @@
-use crate::api::responses::{ErrorMessage, StatusMessage};
 use crate::api::ApiData;
+use crate::api::responses::{ErrorMessage, StatusMessage};
 use poem::Result;
 use poem::web::Data;
 use poem_openapi::{ApiResponse, OpenApi, payload::Json};
@@ -19,10 +19,7 @@ enum HealthResponse {
 impl General {
     #[oai(path = "/health", method = "get")]
     async fn health(&self, Data(data): Data<&ApiData>) -> Result<HealthResponse> {
-        let db_ok = sqlx::query("SELECT 1")
-            .execute(&data.pg_pool)
-            .await
-            .is_ok();
+        let db_ok = sqlx::query("SELECT 1").execute(&data.pg_pool).await.is_ok();
 
         if db_ok {
             Ok(HealthResponse::Ok(Json(StatusMessage {
