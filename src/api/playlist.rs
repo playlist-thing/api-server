@@ -369,7 +369,7 @@ impl PlaylistApi {
                 "SELECT name, slug, description, public,
                     created_at, last_modified_at
                 FROM playlist
-                WHERE id = $1 AND public = TRUE",
+                WHERE id = $1",
             )
             .bind(id)
             .fetch_one(&mut *tx)
