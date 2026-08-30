@@ -4,167 +4,18 @@ use poem::Result;
 use poem::error::InternalServerError;
 use poem::web::Data;
 use poem_openapi::{
-    ApiResponse, Object, OpenApi, Union,
+    ApiResponse, OpenApi,
     param::{Path, Query},
     payload::Json,
 };
+use crate::schema::playlist::{
+    Broadcast, MaybePublicPlaylist, MaybePublicPlaylistSummary, PaginatedPlaylists, Playlist,
+    PlaylistItem, PublicPlaylist,
+};
 use sqlx::types::chrono::{DateTime, Utc};
-use std::collections::HashMap;
 use uuid::Uuid;
 
 const MAX_PLAYLISTS_PER_PAGE: i64 = 100;
-
-#[derive(Object, serde::Deserialize, serde::Serialize)]
-#[oai(rename_all = "camelCase")]
-#[serde(rename_all = "camelCase")]
-struct BasePlaylistItem {
-    seconds: u32,
-    internal_notes: String,
-    public_notes: String,
-}
-
-#[derive(Object, serde::Deserialize, serde::Serialize)]
-struct SongMetadata {
-    artist: String,
-    title: String,
-    album: String,
-    released: String,
-    label: String,
-
-    attributes: HashMap<String, String>,
-}
-
-#[derive(Object, serde::Deserialize, serde::Serialize)]
-struct Song {
-    #[oai(flatten)]
-    #[serde(flatten)]
-    base: BasePlaylistItem,
-
-    content: SongMetadata,
-}
-
-#[derive(Object, serde::Deserialize, serde::Serialize)]
-struct AirBreak {
-    #[oai(flatten)]
-    #[serde(flatten)]
-    base: BasePlaylistItem,
-}
-
-#[derive(Object, serde::Deserialize, serde::Serialize)]
-struct AirBreakWithBackgroundMusic {
-    #[oai(flatten)]
-    #[serde(flatten)]
-    base: BasePlaylistItem,
-
-    content: SongMetadata,
-}
-
-#[derive(Union, serde::Deserialize, serde::Serialize)]
-#[oai(discriminator_name = "tag")]
-#[serde(tag = "tag")]
-enum PlaylistItem {
-    Song(Song),
-    AirBreak(AirBreak),
-    AirBreakWithBackgroundMusic(AirBreakWithBackgroundMusic),
-}
-
-#[derive(Object, sqlx::FromRow)]
-struct Broadcast {
-    start: DateTime<Utc>,
-    duration: i64,
-}
-
-/// Playlist data returned and ingested by /playlists/:id API endpoint when authenticated
-#[derive(Object)]
-#[oai(rename_all = "camelCase")]
-struct Playlist {
-    id: Uuid,
-
-    name: String,
-    slug: Option<String>,
-    description: String,
-    public: bool,
-    broadcasts: Vec<Broadcast>,
-    created_at: DateTime<Utc>,
-    last_modified_at: DateTime<Utc>,
-
-    items: Vec<PlaylistItem>,
-    queue: Vec<PlaylistItem>,
-
-    show_ids: Vec<Uuid>,
-
-    dj_ids: Vec<Uuid>,
-}
-
-/// Playlist data returned by /playlists/:id API endpoint when not authenticated
-#[derive(Object)]
-#[oai(rename_all = "camelCase")]
-struct PublicPlaylist {
-    id: Uuid,
-
-    name: String,
-    slug: Option<String>,
-    description: String,
-    broadcasts: Vec<Broadcast>,
-
-    items: Vec<PlaylistItem>,
-
-    show_ids: Vec<Uuid>,
-
-    dj_ids: Vec<Uuid>,
-}
-
-#[derive(Union)]
-enum MaybePublicPlaylist {
-    Playlist(Playlist),
-    PublicPlaylist(PublicPlaylist),
-}
-
-/// Summarized playlist data returned by /playlists API endpoint when authenticated
-#[derive(Object, sqlx::FromRow)]
-#[oai(rename_all = "camelCase")]
-struct PlaylistSummary {
-    id: Uuid,
-
-    name: String,
-    slug: Option<String>,
-    public: bool,
-    created_at: DateTime<Utc>,
-    last_modified_at: DateTime<Utc>,
-
-    broadcast_count: i64,
-    show_count: i64,
-    first_broadcast_start: Option<DateTime<Utc>>,
-}
-
-/// Summarized playlist data returned by /playlists API endpoint when not authenticated
-#[derive(Object, sqlx::FromRow)]
-#[oai(rename_all = "camelCase")]
-struct PublicPlaylistSummary {
-    id: Uuid,
-
-    name: String,
-    slug: Option<String>,
-
-    broadcast_count: i64,
-    show_count: i64,
-    first_broadcast_start: Option<DateTime<Utc>>,
-}
-
-#[derive(Union)]
-enum MaybePublicPlaylistSummary {
-    PlaylistSummary(PlaylistSummary),
-    PublicPlaylistSummary(PublicPlaylistSummary),
-}
-
-#[derive(Object)]
-#[oai(rename_all = "camelCase")]
-struct PaginatedPlaylists {
-    total: i64,
-    limit: i64,
-    offset: i64,
-    items: Vec<MaybePublicPlaylistSummary>,
-}
 
 fn build_link_header(limit: i64, offset: i64, total: i64, owner: Option<Uuid>) -> String {
     let base = "/playlists";

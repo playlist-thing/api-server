@@ -1,0 +1,156 @@
+use poem_openapi::{Object, Union};
+use sqlx::types::chrono::{DateTime, Utc};
+use std::collections::HashMap;
+use uuid::Uuid;
+
+#[derive(Object, serde::Deserialize, serde::Serialize)]
+#[oai(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
+pub struct BasePlaylistItem {
+    pub seconds: u32,
+    pub internal_notes: String,
+    pub public_notes: String,
+}
+
+#[derive(Object, serde::Deserialize, serde::Serialize)]
+pub struct SongMetadata {
+    pub artist: String,
+    pub title: String,
+    pub album: String,
+    pub released: String,
+    pub label: String,
+
+    pub attributes: HashMap<String, String>,
+}
+
+#[derive(Object, serde::Deserialize, serde::Serialize)]
+pub struct Song {
+    #[oai(flatten)]
+    #[serde(flatten)]
+    pub base: BasePlaylistItem,
+
+    pub content: SongMetadata,
+}
+
+#[derive(Object, serde::Deserialize, serde::Serialize)]
+pub struct AirBreak {
+    #[oai(flatten)]
+    #[serde(flatten)]
+    pub base: BasePlaylistItem,
+}
+
+#[derive(Object, serde::Deserialize, serde::Serialize)]
+pub struct AirBreakWithBackgroundMusic {
+    #[oai(flatten)]
+    #[serde(flatten)]
+    pub base: BasePlaylistItem,
+
+    pub content: SongMetadata,
+}
+
+#[derive(Union, serde::Deserialize, serde::Serialize)]
+#[oai(discriminator_name = "tag")]
+#[serde(tag = "tag")]
+pub enum PlaylistItem {
+    Song(Song),
+    AirBreak(AirBreak),
+    AirBreakWithBackgroundMusic(AirBreakWithBackgroundMusic),
+}
+
+#[derive(Object, sqlx::FromRow)]
+pub struct Broadcast {
+    pub start: DateTime<Utc>,
+    pub duration: i64,
+}
+
+/// Playlist data returned and ingested by /playlists/:id API endpoint when authenticated
+#[derive(Object)]
+#[oai(rename_all = "camelCase")]
+pub struct Playlist {
+    pub id: Uuid,
+
+    pub name: String,
+    pub slug: Option<String>,
+    pub description: String,
+    pub public: bool,
+    pub broadcasts: Vec<Broadcast>,
+    pub created_at: DateTime<Utc>,
+    pub last_modified_at: DateTime<Utc>,
+
+    pub items: Vec<PlaylistItem>,
+    pub queue: Vec<PlaylistItem>,
+
+    pub show_ids: Vec<Uuid>,
+
+    pub dj_ids: Vec<Uuid>,
+}
+
+/// Playlist data returned by /playlists/:id API endpoint when not authenticated
+#[derive(Object)]
+#[oai(rename_all = "camelCase")]
+pub struct PublicPlaylist {
+    pub id: Uuid,
+
+    pub name: String,
+    pub slug: Option<String>,
+    pub description: String,
+    pub broadcasts: Vec<Broadcast>,
+
+    pub items: Vec<PlaylistItem>,
+
+    pub show_ids: Vec<Uuid>,
+
+    pub dj_ids: Vec<Uuid>,
+}
+
+#[derive(Union)]
+pub enum MaybePublicPlaylist {
+    Playlist(Playlist),
+    PublicPlaylist(PublicPlaylist),
+}
+
+/// Summarized playlist data returned by /playlists API endpoint when authenticated
+#[derive(Object, sqlx::FromRow)]
+#[oai(rename_all = "camelCase")]
+pub struct PlaylistSummary {
+    pub id: Uuid,
+
+    pub name: String,
+    pub slug: Option<String>,
+    pub public: bool,
+    pub created_at: DateTime<Utc>,
+    pub last_modified_at: DateTime<Utc>,
+
+    pub broadcast_count: i64,
+    pub show_count: i64,
+    pub first_broadcast_start: Option<DateTime<Utc>>,
+}
+
+/// Summarized playlist data returned by /playlists API endpoint when not authenticated
+#[derive(Object, sqlx::FromRow)]
+#[oai(rename_all = "camelCase")]
+pub struct PublicPlaylistSummary {
+    pub id: Uuid,
+
+    pub name: String,
+    pub slug: Option<String>,
+
+    pub broadcast_count: i64,
+    pub show_count: i64,
+    pub first_broadcast_start: Option<DateTime<Utc>>,
+}
+
+#[derive(Union)]
+pub enum MaybePublicPlaylistSummary {
+    PlaylistSummary(PlaylistSummary),
+    PublicPlaylistSummary(PublicPlaylistSummary),
+}
+
+#[derive(Object)]
+#[oai(rename_all = "camelCase")]
+pub struct PaginatedPlaylists {
+    pub total: i64,
+    pub limit: i64,
+    pub offset: i64,
+    pub items: Vec<MaybePublicPlaylistSummary>,
+}
