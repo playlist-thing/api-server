@@ -25,6 +25,7 @@
 use std::collections::{HashMap, HashSet};
 
 use anyhow::Context;
+use cached::cached;
 use jsonwebtoken::{
     Algorithm, DecodingKey,
     jwk::{Jwk, JwkSet, KeyAlgorithm},
@@ -32,6 +33,7 @@ use jsonwebtoken::{
 use reqwest::Client;
 use url::Url;
 
+#[derive(Clone)]
 pub struct JwkData {
     pub decoding_key: DecodingKey,
     pub alg: Option<KeyAlgorithm>,
@@ -44,6 +46,12 @@ pub fn parse_jwk(jwk: &Jwk) -> anyhow::Result<(String, JwkData)> {
     Ok((key_id.clone(), JwkData { decoding_key, alg }))
 }
 
+#[cached(
+    ttl = 60,
+    key = "String",
+    convert = r#"{ jwks_url.to_string() }"#,
+    sync_writes = "by_key"
+)]
 pub async fn fetch_jwks(
     jwks_url: &Url,
     http_client: &Client,
