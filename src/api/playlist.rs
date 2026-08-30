@@ -157,10 +157,55 @@ enum MaybePublicPlaylistSummary {
     PublicPlaylistSummary(PublicPlaylistSummary),
 }
 
+#[derive(Object)]
+#[oai(rename_all = "camelCase")]
+struct PaginatedPlaylists {
+    total: i64,
+    limit: i64,
+    offset: i64,
+    items: Vec<MaybePublicPlaylistSummary>,
+}
+
+fn build_link_header(limit: i64, offset: i64, total: i64, owner: Option<Uuid>) -> String {
+    let base = "/playlists";
+    let owner_query = owner
+        .map(|o| format!("&owner={o}"))
+        .unwrap_or_default();
+    let mut links = Vec::new();
+    links.push(format!(
+        "<{base}?limit={limit}&offset=0{owner_query}>; rel=\"first\""
+    ));
+    let last_offset = if total > 0 {
+        ((total - 1) / limit) * limit
+    } else {
+        0
+    };
+    links.push(format!(
+        "<{base}?limit={limit}&offset={last_offset}{owner_query}>; rel=\"last\""
+    ));
+    if offset > 0 {
+        let prev = (offset - limit).max(0);
+        links.push(format!(
+            "<{base}?limit={limit}&offset={prev}{owner_query}>; rel=\"prev\""
+        ));
+    }
+    if offset + limit < total {
+        let next = offset + limit;
+        links.push(format!(
+            "<{base}?limit={limit}&offset={next}{owner_query}>; rel=\"next\""
+        ));
+    }
+    links.join(", ")
+}
+
 #[derive(ApiResponse)]
 enum ListResponse {
     #[oai(status = 200)]
-    Playlists(Json<Vec<MaybePublicPlaylistSummary>>),
+    Playlists(
+        Json<PaginatedPlaylists>,
+        #[oai(header = "X-Total-Count")] i64,
+        #[oai(header = "Link")] String,
+    ),
 
     #[oai(status = 401)]
     Unauthorized(Json<ErrorMessage>),
@@ -257,7 +302,18 @@ impl PlaylistApi {
                 })));
             }
 
-            let playlists = sqlx::query_as(
+            let total: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*)
+                 FROM playlist
+                 JOIN playlist_owner ON playlist_owner.playlist_id = playlist.id
+                 WHERE playlist_owner.account_id = $1::uuid",
+            )
+            .bind(owner)
+            .fetch_one(pg_pool)
+            .await
+            .map_err(InternalServerError)?;
+
+            let items: Vec<MaybePublicPlaylistSummary> = sqlx::query_as(
                 "SELECT
                     playlist.id, playlist.name, playlist.slug,
                     playlist.public, playlist.created_at,
@@ -281,9 +337,23 @@ impl PlaylistApi {
             .map(MaybePublicPlaylistSummary::PlaylistSummary)
             .collect();
 
-            Ok(ListResponse::Playlists(Json(playlists)))
+            let link = build_link_header(limit, offset, total, Some(owner));
+            let paginated = PaginatedPlaylists {
+                total,
+                limit,
+                offset,
+                items,
+            };
+            Ok(ListResponse::Playlists(Json(paginated), total, link))
         } else {
-            let playlists = sqlx::query_as(
+            let total: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM playlist WHERE playlist.public = TRUE",
+            )
+            .fetch_one(pg_pool)
+            .await
+            .map_err(InternalServerError)?;
+
+            let items: Vec<MaybePublicPlaylistSummary> = sqlx::query_as(
                 "SELECT
                     playlist.id, playlist.name, playlist.slug,
                     (SELECT COUNT(*) FROM playlist_broadcast WHERE playlist_broadcast.playlist_id = playlist.id) AS broadcast_count,
@@ -303,7 +373,14 @@ impl PlaylistApi {
             .map(MaybePublicPlaylistSummary::PublicPlaylistSummary)
             .collect();
 
-            Ok(ListResponse::Playlists(Json(playlists)))
+            let link = build_link_header(limit, offset, total, None);
+            let paginated = PaginatedPlaylists {
+                total,
+                limit,
+                offset,
+                items,
+            };
+            Ok(ListResponse::Playlists(Json(paginated), total, link))
         }
     }
 
