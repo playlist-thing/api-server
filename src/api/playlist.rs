@@ -1,5 +1,9 @@
 use crate::api::responses::{ErrorMessage, StatusMessage};
 use crate::api::{ApiAuthorization, ApiData, ApiOptionalAuthorization, ApiTags};
+use crate::schema::playlist::{
+    Broadcast, MaybePublicPlaylist, MaybePublicPlaylistSummary, PaginatedPlaylists, Playlist,
+    PlaylistItem, PublicPlaylist,
+};
 use poem::Result;
 use poem::error::InternalServerError;
 use poem::web::Data;
@@ -8,10 +12,6 @@ use poem_openapi::{
     param::{Path, Query},
     payload::Json,
 };
-use crate::schema::playlist::{
-    Broadcast, MaybePublicPlaylist, MaybePublicPlaylistSummary, PaginatedPlaylists, Playlist,
-    PlaylistItem, PublicPlaylist,
-};
 use sqlx::types::chrono::{DateTime, Utc};
 use uuid::Uuid;
 
@@ -19,9 +19,7 @@ const MAX_PLAYLISTS_PER_PAGE: i64 = 100;
 
 fn build_link_header(limit: i64, offset: i64, total: i64, owner: Option<Uuid>) -> String {
     let base = "/playlists";
-    let owner_query = owner
-        .map(|o| format!("&owner={o}"))
-        .unwrap_or_default();
+    let owner_query = owner.map(|o| format!("&owner={o}")).unwrap_or_default();
     let mut links = Vec::new();
     links.push(format!(
         "<{base}?limit={limit}&offset=0{owner_query}>; rel=\"first\""
@@ -197,12 +195,11 @@ impl PlaylistApi {
             };
             Ok(ListResponse::Playlists(Json(paginated), total, link))
         } else {
-            let total: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM playlist WHERE playlist.public = TRUE",
-            )
-            .fetch_one(pg_pool)
-            .await
-            .map_err(InternalServerError)?;
+            let total: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM playlist WHERE playlist.public = TRUE")
+                    .fetch_one(pg_pool)
+                    .await
+                    .map_err(InternalServerError)?;
 
             let items: Vec<MaybePublicPlaylistSummary> = sqlx::query_as(
                 "SELECT
