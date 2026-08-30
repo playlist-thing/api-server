@@ -241,8 +241,8 @@ impl PlaylistApi {
 
         let pg_pool = &data.pg_pool;
 
-        let limit = limit.unwrap_or(20).min(1).max(MAX_PLAYLISTS_PER_PAGE);
-        let offset = offset.unwrap_or(0).min(0);
+        let limit = limit.unwrap_or(20).clamp(1, MAX_PLAYLISTS_PER_PAGE);
+        let offset = offset.unwrap_or(0).max(0);
 
         if let Some(owner) = owner {
             let authorized = if let Some(account_id) = account_id {
