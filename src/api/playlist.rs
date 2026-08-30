@@ -132,9 +132,9 @@ struct PlaylistSummary {
     created_at: DateTime<Utc>,
     last_modified_at: DateTime<Utc>,
 
-    broadcast_start: Option<DateTime<Utc>>,
-
-    show_id: Option<Uuid>,
+    broadcast_count: i64,
+    show_count: i64,
+    first_broadcast_start: Option<DateTime<Utc>>,
 }
 
 /// Summarized playlist data returned by /playlists API endpoint when not authenticated
@@ -146,9 +146,9 @@ struct PublicPlaylistSummary {
     name: String,
     slug: Option<String>,
 
-    broadcast_start: Option<DateTime<Utc>>,
-
-    show_id: Option<Uuid>,
+    broadcast_count: i64,
+    show_count: i64,
+    first_broadcast_start: Option<DateTime<Utc>>,
 }
 
 #[derive(Union)]
@@ -262,14 +262,13 @@ impl PlaylistApi {
                     playlist.id, playlist.name, playlist.slug,
                     playlist.public, playlist.created_at,
                     playlist.last_modified_at,
-                    playlist_broadcast.start AS broadcast_start,
-                    playlist_show.show_id AS show_id
+                    (SELECT COUNT(*) FROM playlist_broadcast WHERE playlist_broadcast.playlist_id = playlist.id) AS broadcast_count,
+                    (SELECT COUNT(*) FROM playlist_show WHERE playlist_show.playlist_id = playlist.id) AS show_count,
+                    (SELECT MIN(playlist_broadcast.start) FROM playlist_broadcast WHERE playlist_broadcast.playlist_id = playlist.id) AS first_broadcast_start
                 FROM playlist
-                LEFT JOIN playlist_broadcast ON playlist.id = playlist_broadcast.playlist_id
-                LEFT JOIN playlist_show ON playlist.id = playlist_show.playlist_id
-                LEFT JOIN playlist_owner ON playlist.id = playlist_owner.playlist_id
+                JOIN playlist_owner ON playlist_owner.playlist_id = playlist.id
                 WHERE playlist_owner.account_id = $1::uuid
-                ORDER BY broadcast_start DESC
+                ORDER BY playlist.last_modified_at DESC, playlist.id DESC
                 LIMIT $2 OFFSET $3",
             )
             .bind(owner)
@@ -287,13 +286,12 @@ impl PlaylistApi {
             let playlists = sqlx::query_as(
                 "SELECT
                     playlist.id, playlist.name, playlist.slug,
-                    playlist_broadcast.start AS broadcast_start,
-                    playlist_show.show_id AS show_id
+                    (SELECT COUNT(*) FROM playlist_broadcast WHERE playlist_broadcast.playlist_id = playlist.id) AS broadcast_count,
+                    (SELECT COUNT(*) FROM playlist_show WHERE playlist_show.playlist_id = playlist.id) AS show_count,
+                    (SELECT MIN(playlist_broadcast.start) FROM playlist_broadcast WHERE playlist_broadcast.playlist_id = playlist.id) AS first_broadcast_start
                 FROM playlist
-                LEFT JOIN playlist_broadcast ON playlist.id = playlist_broadcast.playlist_id
-                LEFT JOIN playlist_show ON playlist.id = playlist_show.playlist_id
-                WHERE public = TRUE
-                ORDER BY broadcast_start DESC
+                WHERE playlist.public = TRUE
+                ORDER BY first_broadcast_start DESC NULLS LAST, playlist.id DESC
                 LIMIT $1 OFFSET $2",
             )
             .bind(limit)
