@@ -595,6 +595,14 @@ impl PlaylistApi {
             })));
         }
 
+        let owner_account_ids: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT account_id FROM playlist_owner WHERE playlist_id = $1::uuid",
+        )
+        .bind(playlist.id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(InternalServerError)?;
+
         sqlx::query("DELETE FROM playlist WHERE id = $1::uuid")
             .bind(playlist.id)
             .execute(&mut *tx)
@@ -622,8 +630,19 @@ impl PlaylistApi {
             .await
             .map_err(InternalServerError)?;
 
+        for owner_id in owner_account_ids {
+            sqlx::query(
+                "INSERT INTO playlist_owner (playlist_id, account_id) VALUES ($1::uuid, $2::uuid)",
+            )
+            .bind(playlist.id)
+            .bind(owner_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(InternalServerError)?;
+        }
+
         sqlx::query(
-            "INSERT INTO playlist_owner (playlist_id, account_id) VALUES ($1::uuid, $2::uuid)",
+            "INSERT INTO playlist_owner (playlist_id, account_id) VALUES ($1::uuid, $2::uuid) ON CONFLICT DO NOTHING",
         )
         .bind(playlist.id)
         .bind(&account_id)
