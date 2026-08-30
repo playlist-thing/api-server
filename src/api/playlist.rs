@@ -616,8 +616,8 @@ impl PlaylistApi {
         .bind(&playlist.slug)
         .bind(&playlist.description)
         .bind(playlist.public)
-        .bind(&playlist.created_at)
-        .bind(&playlist.last_modified_at)
+        .bind(playlist.created_at)
+        .bind(playlist.last_modified_at)
         .execute(&mut *tx)
         .await
         .map_err(InternalServerError)?;

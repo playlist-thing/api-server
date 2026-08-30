@@ -65,7 +65,7 @@ pub async fn fetch_jwks(
 
     jwks.keys
         .iter()
-        .map(|jwk| parse_jwk(jwk))
+        .map(parse_jwk)
         .collect::<Result<HashMap<_, _>, _>>()
 }
 
