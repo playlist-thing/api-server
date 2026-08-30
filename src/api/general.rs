@@ -1,14 +1,37 @@
-use crate::api::responses::StatusMessage;
-use poem_openapi::{OpenApi, payload::Json};
+use crate::api::responses::{ErrorMessage, StatusMessage};
+use crate::api::ApiData;
+use poem::Result;
+use poem::web::Data;
+use poem_openapi::{ApiResponse, OpenApi, payload::Json};
 
 pub struct General;
+
+#[derive(ApiResponse)]
+enum HealthResponse {
+    #[oai(status = 200)]
+    Ok(Json<StatusMessage>),
+
+    #[oai(status = 503)]
+    Unavailable(Json<ErrorMessage>),
+}
 
 #[OpenApi]
 impl General {
     #[oai(path = "/health", method = "get")]
-    async fn health(&self) -> Json<StatusMessage> {
-        Json(StatusMessage {
-            status: "OK".to_string(),
-        })
+    async fn health(&self, Data(data): Data<&ApiData>) -> Result<HealthResponse> {
+        let db_ok = sqlx::query("SELECT 1")
+            .execute(&data.pg_pool)
+            .await
+            .is_ok();
+
+        if db_ok {
+            Ok(HealthResponse::Ok(Json(StatusMessage {
+                status: "OK".to_string(),
+            })))
+        } else {
+            Ok(HealthResponse::Unavailable(Json(ErrorMessage {
+                error: "database unavailable".to_string(),
+            })))
+        }
     }
 }
