@@ -1,3 +1,4 @@
+pub mod datetime;
 pub mod playlist;
 
 pub use playlist::{

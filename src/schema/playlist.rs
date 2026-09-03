@@ -59,6 +59,7 @@ pub enum PlaylistItem {
 
 #[derive(Object, sqlx::FromRow)]
 pub struct Broadcast {
+    #[oai(serialize_with = "crate::schema::datetime::serialize_dt")]
     pub start: DateTime<Utc>,
     pub duration: i64,
 }
@@ -74,7 +75,9 @@ pub struct Playlist {
     pub description: String,
     pub public: bool,
     pub broadcasts: Vec<Broadcast>,
+    #[oai(serialize_with = "crate::schema::datetime::serialize_dt")]
     pub created_at: DateTime<Utc>,
+    #[oai(serialize_with = "crate::schema::datetime::serialize_dt")]
     pub last_modified_at: DateTime<Utc>,
 
     pub items: Vec<PlaylistItem>,
@@ -118,11 +121,14 @@ pub struct PlaylistSummary {
     pub name: String,
     pub slug: Option<String>,
     pub public: bool,
+    #[oai(serialize_with = "crate::schema::datetime::serialize_dt")]
     pub created_at: DateTime<Utc>,
+    #[oai(serialize_with = "crate::schema::datetime::serialize_dt")]
     pub last_modified_at: DateTime<Utc>,
 
     pub broadcast_count: i64,
     pub show_count: i64,
+    #[oai(serialize_with = "crate::schema::datetime::serialize_dt_opt")]
     pub first_broadcast_start: Option<DateTime<Utc>>,
 }
 
@@ -137,6 +143,7 @@ pub struct PublicPlaylistSummary {
 
     pub broadcast_count: i64,
     pub show_count: i64,
+    #[oai(serialize_with = "crate::schema::datetime::serialize_dt_opt")]
     pub first_broadcast_start: Option<DateTime<Utc>>,
 }
 
