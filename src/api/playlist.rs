@@ -497,6 +497,10 @@ impl PlaylistApi {
             })));
         };
 
+        if let Err(msg) = crate::schema::slug::validate_slug_opt(&playlist.slug) {
+            return Ok(UpdateResponse::Error(Json(ErrorMessage { error: msg })));
+        }
+
         let pg_pool = &data.pg_pool;
 
         let mut tx = pg_pool.begin().await.map_err(InternalServerError)?;

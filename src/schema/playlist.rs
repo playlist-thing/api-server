@@ -71,6 +71,7 @@ pub struct Playlist {
     pub id: Uuid,
 
     pub name: String,
+    #[oai(validator(pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 64))]
     pub slug: Option<String>,
     pub description: String,
     pub public: bool,
@@ -95,6 +96,7 @@ pub struct PublicPlaylist {
     pub id: Uuid,
 
     pub name: String,
+    #[oai(validator(pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 64))]
     pub slug: Option<String>,
     pub description: String,
     pub broadcasts: Vec<Broadcast>,
@@ -119,6 +121,7 @@ pub struct PlaylistSummary {
     pub id: Uuid,
 
     pub name: String,
+    #[oai(validator(pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 64))]
     pub slug: Option<String>,
     pub public: bool,
     #[oai(serialize_with = "crate::schema::datetime::serialize_dt")]
@@ -139,6 +142,7 @@ pub struct PublicPlaylistSummary {
     pub id: Uuid,
 
     pub name: String,
+    #[oai(validator(pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 64))]
     pub slug: Option<String>,
 
     pub broadcast_count: i64,

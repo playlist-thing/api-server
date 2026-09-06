@@ -1,5 +1,6 @@
 pub mod datetime;
 pub mod playlist;
+pub mod slug;
 
 pub use playlist::{
     AirBreak, AirBreakWithBackgroundMusic, BasePlaylistItem, Broadcast, MaybePublicPlaylist,
