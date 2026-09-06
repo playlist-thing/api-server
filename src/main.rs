@@ -38,7 +38,14 @@ async fn async_main() -> Result<()> {
     let oauth2_audiences = std::env::var("OAUTH2_AUDIENCES").unwrap_or("".to_string());
     let cors_allowed_origins = std::env::var("CORS_ALLOWED_ORIGINS").unwrap_or("*".to_string());
 
-    let pg_pool = PgPoolOptions::new().connect(&database_url).await?;
+    let pg_pool = PgPoolOptions::new()
+        .max_connections(20)
+        .min_connections(1)
+        .acquire_timeout(std::time::Duration::from_secs(5))
+        .idle_timeout(std::time::Duration::from_secs(300))
+        .max_lifetime(std::time::Duration::from_secs(1800))
+        .connect(&database_url)
+        .await?;
     sqlx::migrate!().run(&pg_pool).await?;
 
     let http_client = reqwest::Client::new();
