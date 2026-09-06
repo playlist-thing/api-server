@@ -83,8 +83,8 @@ enum UpdateResponse {
     #[oai(status = 401)]
     Unauthorized(Json<ErrorMessage>),
 
-    #[oai(status = 403)]
-    Forbidden(Json<ErrorMessage>),
+    #[oai(status = 404)]
+    NotFound(Json<ErrorMessage>),
 
     #[oai(status = 400)]
     Error(Json<ErrorMessage>),
@@ -517,8 +517,8 @@ impl PlaylistApi {
         .map_err(InternalServerError)?;
 
         if !authorized {
-            return Ok(UpdateResponse::Forbidden(Json(ErrorMessage {
-                error: "not authorized".to_string(),
+            return Ok(UpdateResponse::NotFound(Json(ErrorMessage {
+                error: "playlist not found".to_string(),
             })));
         }
 
