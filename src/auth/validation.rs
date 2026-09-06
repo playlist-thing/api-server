@@ -101,6 +101,7 @@ pub fn create_validation(alg: &Algorithm, claims_validation: &ClaimsValidationSp
     } else {
         validation.validate_aud = false;
     }
+    required_claims.push("sub");
     validation.set_required_spec_claims(&required_claims);
     validation
 }
