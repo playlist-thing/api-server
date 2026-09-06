@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-tokio = { version = "1.52.3", features = ["rt-multi-thread"] }
+tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "signal", "time"] }
 poem = "3.1.12"
 poem-openapi = { version = "5.1.16", features = ["swagger-ui", "uuid", "chrono"] }
 uuid = "1.23.3"

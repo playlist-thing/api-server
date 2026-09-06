@@ -27,6 +27,30 @@ fn main() -> Result<()> {
         .block_on(async_main())
 }
 
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        tokio::signal::ctrl_c()
+            .await
+            .expect("Failed to install Ctrl+C handler");
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("Failed to install SIGTERM handler")
+            .recv()
+            .await;
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
+    }
+}
+
 async fn async_main() -> Result<()> {
     dotenv().ok();
 
@@ -75,11 +99,19 @@ async fn async_main() -> Result<()> {
         .nest("/swagger", ui)
         .with(cors)
         .data(ApiData {
-            pg_pool,
+            pg_pool: pg_pool.clone(),
             auth_state,
         });
 
-    Server::new(TcpListener::bind(bind_addr)).run(route).await?;
+    Server::new(TcpListener::bind(bind_addr))
+        .run_with_graceful_shutdown(
+            route,
+            shutdown_signal(),
+            Some(std::time::Duration::from_secs(10)),
+        )
+        .await?;
+
+    pg_pool.close().await;
 
     Ok(())
 }
