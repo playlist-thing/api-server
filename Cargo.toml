@@ -18,5 +18,5 @@ dotenvy = "0.15.7"
 jsonwebtoken = { version = "11.0.0", features = ["rust_crypto"] }
 reqwest = { version = "0.13.4", features = ["json"] }
 url = { version = "2.5.8", features = ["serde"] }
-cached = { version = "2.0.2", features = ["async"] }
+cached = { version = "4.0.0", features = ["async"] }
 serde_with = "3.21.0"
