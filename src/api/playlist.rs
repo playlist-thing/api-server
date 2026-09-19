@@ -1,9 +1,12 @@
+use std::collections::HashMap;
+
 use crate::api::responses::{ErrorMessage, StatusMessage};
 use crate::api::{ApiAuthorization, ApiData, ApiOptionalAuthorization, ApiTags};
 use crate::schema::playlist::{
     Broadcast, MaybePublicPlaylist, MaybePublicPlaylistSummary, PaginatedPlaylists, Playlist,
     PlaylistItem, PublicPlaylist,
 };
+use crate::schema::{AirBreak, AirBreakWithBackgroundMusic, BasePlaylistItem, Song, SongMetadata};
 use poem::Result;
 use poem::error::InternalServerError;
 use poem::web::Data;
@@ -16,6 +19,43 @@ use sqlx::types::chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 const MAX_PLAYLISTS_PER_PAGE: i64 = 100;
+
+fn censor_base_playlist_item(base_playlist_item: BasePlaylistItem) -> BasePlaylistItem {
+    BasePlaylistItem {
+        seconds: base_playlist_item.seconds,
+        internal_notes: "".to_string(),
+        public_notes: base_playlist_item.public_notes,
+    }
+}
+
+fn censor_song_metadata(song_metadata: SongMetadata) -> SongMetadata {
+    SongMetadata {
+        artist: song_metadata.artist,
+        title: song_metadata.title,
+        album: song_metadata.album,
+        released: song_metadata.released,
+        label: song_metadata.label,
+        attributes: HashMap::new(),
+    }
+}
+
+fn censor_playlist_item(playlist_item: PlaylistItem) -> PlaylistItem {
+    match playlist_item {
+        PlaylistItem::Song(song) => PlaylistItem::Song(Song {
+            base: censor_base_playlist_item(song.base),
+            content: censor_song_metadata(song.content),
+        }),
+        PlaylistItem::AirBreak(air_break) => PlaylistItem::AirBreak(AirBreak {
+            base: censor_base_playlist_item(air_break.base),
+        }),
+        PlaylistItem::AirBreakWithBackgroundMusic(air_break_with_background_music) => {
+            PlaylistItem::AirBreakWithBackgroundMusic(AirBreakWithBackgroundMusic {
+                base: censor_base_playlist_item(air_break_with_background_music.base),
+                content: censor_song_metadata(air_break_with_background_music.content),
+            })
+        }
+    }
+}
 
 fn build_link_header(limit: i64, offset: i64, total: i64, owner: Option<Uuid>) -> String {
     let base = "/playlists";
@@ -453,6 +493,7 @@ impl PlaylistApi {
             .map_err(InternalServerError)?
             .into_iter()
             .map(|(sqlx::types::Json(x),)| x)
+            .map(censor_playlist_item)
             .collect();
 
             tx.commit().await.map_err(InternalServerError)?;
