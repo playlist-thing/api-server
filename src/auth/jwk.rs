@@ -47,7 +47,7 @@ pub fn parse_jwk(jwk: &Jwk) -> anyhow::Result<(String, JwkData)> {
 }
 
 #[cached(
-    ttl = 60,
+    ttl_secs = 60,
     key = "String",
     convert = r#"{ jwks_url.to_string() }"#,
     sync_writes = "by_key"
