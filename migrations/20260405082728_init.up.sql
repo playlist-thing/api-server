@@ -74,6 +74,7 @@ CREATE TABLE playlist (
     slug text UNIQUE,
     description text NOT NULL,
     public boolean NOT NULL,
+    broadcast_duration_ms bigint NOT NULL,
     created_at timestamp with time zone NOT NULL,
     last_modified_at timestamp with time zone NOT NULL,
     CONSTRAINT slug_not_empty CHECK (btrim(slug) <> '')
@@ -92,7 +93,7 @@ CREATE TABLE playlist_show (
 CREATE TABLE playlist_broadcast (
     playlist_id uuid REFERENCES playlist (id) ON DELETE CASCADE,
     start timestamp with time zone,
-    duration bigint NOT NULL,
+    station_id uuid REFERENCES radio_station (id) ON DELETE SET NULL,
     PRIMARY KEY (playlist_id, start)
 );
 

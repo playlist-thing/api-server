@@ -58,10 +58,11 @@ pub enum PlaylistItem {
 }
 
 #[derive(Object, sqlx::FromRow)]
+#[oai(rename_all = "camelCase")]
 pub struct Broadcast {
     #[oai(serialize_with = "crate::schema::datetime::serialize_dt")]
     pub start: DateTime<Utc>,
-    pub duration: i64,
+    pub station_id: Option<Uuid>,
 }
 
 /// Playlist data returned and ingested by /playlists/:id API endpoint when authenticated
@@ -76,6 +77,7 @@ pub struct Playlist {
     pub description: String,
     pub public: bool,
     pub broadcasts: Vec<Broadcast>,
+    pub broadcast_duration_ms: i64,
     #[oai(serialize_with = "crate::schema::datetime::serialize_dt")]
     pub created_at: DateTime<Utc>,
     #[oai(serialize_with = "crate::schema::datetime::serialize_dt")]
@@ -100,6 +102,7 @@ pub struct PublicPlaylist {
     pub slug: Option<String>,
     pub description: String,
     pub broadcasts: Vec<Broadcast>,
+    pub broadcast_duration_ms: i64,
 
     pub items: Vec<PlaylistItem>,
 

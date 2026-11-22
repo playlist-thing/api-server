@@ -324,13 +324,14 @@ impl PlaylistApi {
                 slug: Option<String>,
                 description: String,
                 public: bool,
+                broadcast_duration_ms: i64,
                 created_at: DateTime<Utc>,
                 last_modified_at: DateTime<Utc>,
             }
 
             let playlist: PlaylistQueryResult = sqlx::query_as(
                 "SELECT name, slug, description, public,
-                    created_at, last_modified_at
+                    broadcast_duration_ms, created_at, last_modified_at
                 FROM playlist
                 WHERE id = $1",
             )
@@ -366,7 +367,7 @@ impl PlaylistApi {
             .collect();
 
             let broadcasts: Vec<Broadcast> = sqlx::query_as(
-                "SELECT start, duration
+                "SELECT start, station_id
                     FROM playlist_broadcast
                     WHERE playlist_id = $1",
             )
@@ -412,6 +413,7 @@ impl PlaylistApi {
                 description: playlist.description,
                 public: playlist.public,
                 broadcasts,
+                broadcast_duration_ms: playlist.broadcast_duration_ms,
                 created_at: playlist.created_at,
                 last_modified_at: playlist.last_modified_at,
                 items,
@@ -427,10 +429,11 @@ impl PlaylistApi {
                 name: String,
                 slug: Option<String>,
                 description: String,
+                broadcast_duration_ms: i64,
             }
 
             let playlist: Option<PlaylistQueryResult> = sqlx::query_as(
-                "SELECT name, slug, description
+                "SELECT name, slug, description, broadcast_duration_ms
                 FROM playlist
                 WHERE id = $1 AND public = TRUE",
             )
@@ -472,7 +475,7 @@ impl PlaylistApi {
             .collect();
 
             let broadcasts: Vec<Broadcast> = sqlx::query_as(
-                "SELECT start, duration
+                "SELECT start, station_id
                     FROM playlist_broadcast
                     WHERE playlist_id = $1",
             )
@@ -504,6 +507,7 @@ impl PlaylistApi {
                 slug: playlist.slug,
                 description: playlist.description,
                 broadcasts,
+                broadcast_duration_ms: playlist.broadcast_duration_ms,
                 items,
                 show_ids,
                 dj_ids,
@@ -578,14 +582,15 @@ impl PlaylistApi {
             .map_err(InternalServerError)?;
 
         sqlx::query(
-            "INSERT INTO playlist (id, name, slug, description, public, created_at, last_modified_at)
-             VALUES ($1::uuid, $2, $3, $4, $5, $6, $7)",
+            "INSERT INTO playlist (id, name, slug, description, public, broadcast_duration_ms, created_at, last_modified_at)
+             VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8)",
         )
         .bind(playlist.id)
         .bind(&playlist.name)
         .bind(&playlist.slug)
         .bind(&playlist.description)
         .bind(playlist.public)
+        .bind(playlist.broadcast_duration_ms)
         .bind(playlist.created_at)
         .bind(playlist.last_modified_at)
         .execute(&mut *tx)
@@ -620,11 +625,11 @@ impl PlaylistApi {
 
         for broadcast in &playlist.broadcasts {
             sqlx::query(
-                "INSERT INTO playlist_broadcast (playlist_id, start, duration) VALUES ($1::uuid, $2, $3)",
+                "INSERT INTO playlist_broadcast (playlist_id, start, station_id) VALUES ($1::uuid, $2, $3::uuid)",
             )
             .bind(playlist.id)
             .bind(broadcast.start)
-            .bind(broadcast.duration)
+            .bind(broadcast.station_id)
             .execute(&mut *tx)
             .await
             .map_err(InternalServerError)?;
