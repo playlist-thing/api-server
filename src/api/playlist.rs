@@ -22,9 +22,10 @@ const MAX_PLAYLISTS_PER_PAGE: i64 = 100;
 
 fn censor_base_playlist_item(base_playlist_item: BasePlaylistItem) -> BasePlaylistItem {
     BasePlaylistItem {
-        seconds: base_playlist_item.seconds,
+        duration_ms: base_playlist_item.duration_ms,
         internal_notes: "".to_string(),
         public_notes: base_playlist_item.public_notes,
+        start_offset_ms: base_playlist_item.start_offset_ms,
     }
 }
 

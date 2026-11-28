@@ -7,9 +7,14 @@ use uuid::Uuid;
 #[oai(rename_all = "camelCase")]
 #[serde(rename_all = "camelCase")]
 pub struct BasePlaylistItem {
-    pub seconds: u32,
+    pub duration_ms: i64,
     pub internal_notes: String,
     pub public_notes: String,
+
+    /// Playback start offset within the item, in milliseconds.
+    ///
+    /// Only meaningful for items in a playlist's `items`, not its `queue`.
+    pub start_offset_ms: Option<i64>,
 }
 
 #[derive(Object, serde::Deserialize, serde::Serialize)]
