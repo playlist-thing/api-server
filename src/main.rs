@@ -1,12 +1,19 @@
 #![forbid(unsafe_code)]
 
+use std::io::IsTerminal;
+
 use anyhow::{Context, Result};
 
 use dotenvy::dotenv;
-use poem::{EndpointExt, Route, Server, listener::TcpListener, middleware::Cors};
+use poem::{
+    EndpointExt, Route, Server,
+    listener::TcpListener,
+    middleware::{Cors, Tracing},
+};
 use poem_openapi::OpenApiService;
 
 use sqlx::postgres::PgPoolOptions;
+use tracing_subscriber::EnvFilter;
 
 use playlist_thing_api::{ApiData, auth::AuthState, general, playlist};
 use url::Url;
@@ -19,12 +26,38 @@ fn parse_env_var_array(value: &str) -> Vec<String> {
         .collect()
 }
 
+/// Initializes logging. Verbosity is controlled with `RUST_LOG` (defaults to `info`).
+fn init_tracing() {
+    let filter = match std::env::var("RUST_LOG") {
+        Ok(_) => EnvFilter::try_from_default_env().unwrap_or_else(|err| {
+            eprintln!("invalid RUST_LOG value, falling back to \"info\": {err}");
+            EnvFilter::new("info")
+        }),
+        Err(_) => EnvFilter::new("info"),
+    };
+
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        // Colors are unreadable in log aggregators, keep them for interactive use only.
+        .with_ansi(std::io::stdout().is_terminal())
+        .init();
+}
+
 fn main() -> Result<()> {
-    tokio::runtime::Builder::new_multi_thread()
+    init_tracing();
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
-        .context("Failed to build tokio runtime")?
-        .block_on(async_main())
+        .context("Failed to build tokio runtime")?;
+
+    match runtime.block_on(async_main()) {
+        Ok(()) => Ok(()),
+        Err(err) => {
+            tracing::error!("fatal error: {err:#}");
+            std::process::exit(1);
+        }
+    }
 }
 
 async fn shutdown_signal() {
@@ -46,8 +79,8 @@ async fn shutdown_signal() {
     let terminate = std::future::pending::<()>();
 
     tokio::select! {
-        _ = ctrl_c => {},
-        _ = terminate => {},
+        _ = ctrl_c => tracing::info!("received SIGINT, shutting down"),
+        _ = terminate => tracing::info!("received SIGTERM, shutting down"),
     }
 }
 
@@ -59,8 +92,16 @@ async fn async_main() -> Result<()> {
     let database_url = std::env::var("DATABASE_URL").context("No DATABASE_URL provided")?;
     let oauth2_metadata_url =
         std::env::var("OAUTH2_METADATA_URL").context("No OAUTH2_METADATA_URL provided")?;
-    let oauth2_audiences = std::env::var("OAUTH2_AUDIENCES").unwrap_or("".to_string());
+    let oauth2_audiences =
+        parse_env_var_array(&std::env::var("OAUTH2_AUDIENCES").unwrap_or_default());
     let cors_allowed_origins = std::env::var("CORS_ALLOWED_ORIGINS").unwrap_or("*".to_string());
+
+    tracing::info!(
+        version = env!("CARGO_PKG_VERSION"),
+        bind_addr = %bind_addr,
+        server_addr = %server_addr,
+        "starting playlist-thing-api"
+    );
 
     let pg_pool = PgPoolOptions::new()
         .max_connections(20)
@@ -69,16 +110,39 @@ async fn async_main() -> Result<()> {
         .idle_timeout(std::time::Duration::from_secs(300))
         .max_lifetime(std::time::Duration::from_secs(1800))
         .connect(&database_url)
-        .await?;
-    sqlx::migrate!().run(&pg_pool).await?;
+        .await
+        .context("Failed to connect to the database")?;
+    tracing::info!(
+        max_connections = pg_pool.options().get_max_connections(),
+        "database connection pool ready"
+    );
+
+    sqlx::migrate!()
+        .run(&pg_pool)
+        .await
+        .context("Failed to run database migrations")?;
+    tracing::info!("database migrations applied");
 
     let http_client = reqwest::Client::new();
     let auth_state = AuthState::new(
         Url::parse(&oauth2_metadata_url).context("Invalid OAUTH2_METADATA_URL")?,
         http_client,
-        parse_env_var_array(&oauth2_audiences),
+        oauth2_audiences.clone(),
     )
-    .await?;
+    .await
+    .context("Failed to initialize authentication state")?;
+
+    if oauth2_audiences.is_empty() {
+        tracing::warn!(
+            "OAUTH2_AUDIENCES is empty: tokens are accepted without audience validation"
+        );
+    }
+
+    tracing::info!(
+        metadata_url = %oauth2_metadata_url,
+        audiences = ?oauth2_audiences,
+        "OIDC authentication initialized"
+    );
 
     let api_service = OpenApiService::new(
         (general::General, playlist::PlaylistApi),
@@ -89,8 +153,10 @@ async fn async_main() -> Result<()> {
     let ui = api_service.swagger_ui();
 
     let cors = if cors_allowed_origins == "*" {
+        tracing::warn!("CORS_ALLOWED_ORIGINS is \"*\": any origin may call this API");
         Cors::new()
     } else {
+        tracing::info!(allowed_origins = %cors_allowed_origins, "CORS origins configured");
         Cors::new().allow_origins(parse_env_var_array(&cors_allowed_origins))
     };
 
@@ -98,20 +164,25 @@ async fn async_main() -> Result<()> {
         .nest("/", api_service)
         .nest("/swagger", ui)
         .with(cors)
+        .with(Tracing)
         .data(ApiData {
             pg_pool: pg_pool.clone(),
             auth_state,
         });
 
+    tracing::info!(addr = %bind_addr, "starting http server");
     Server::new(TcpListener::bind(bind_addr))
         .run_with_graceful_shutdown(
             route,
             shutdown_signal(),
             Some(std::time::Duration::from_secs(10)),
         )
-        .await?;
+        .await
+        .context("Failed to run the http server")?;
+    tracing::info!("http server stopped, closing database pool");
 
     pg_pool.close().await;
+    tracing::info!("shutdown complete");
 
     Ok(())
 }
