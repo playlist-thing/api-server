@@ -129,6 +129,9 @@ enum UpdateResponse {
 
     #[oai(status = 400)]
     Error(Json<ErrorMessage>),
+
+    #[oai(status = 422)]
+    UnprocessableEntity(Json<ErrorMessage>),
 }
 
 #[derive(ApiResponse)]
@@ -561,6 +564,65 @@ impl PlaylistApi {
         if !authorized {
             return Ok(UpdateResponse::NotFound(Json(ErrorMessage {
                 error: "playlist not found".to_string(),
+            })));
+        }
+
+        // Every resource the playlist refers to must be owned by the caller.
+        // Missing rows are reported here too, since they cannot be owned.
+        let station_ids: Vec<Uuid> = playlist
+            .broadcasts
+            .iter()
+            .filter_map(|broadcast| broadcast.station_id)
+            .collect();
+
+        let unowned: Vec<(String, Uuid)> = sqlx::query_as(
+            "SELECT kind, id
+             FROM (
+                 SELECT 'show'::text AS kind, ids.id
+                 FROM UNNEST($1::uuid[]) AS ids (id)
+                 WHERE NOT EXISTS (
+                     SELECT 1
+                     FROM radio_show_owner
+                     WHERE radio_show_owner.show_id = ids.id
+                       AND radio_show_owner.account_id = $4::uuid
+                 )
+                 UNION ALL
+                 SELECT 'dj'::text AS kind, ids.id
+                 FROM UNNEST($2::uuid[]) AS ids (id)
+                 WHERE NOT EXISTS (
+                     SELECT 1
+                     FROM dj_owner
+                     WHERE dj_owner.dj_id = ids.id
+                       AND dj_owner.account_id = $4::uuid
+                 )
+                 UNION ALL
+                 SELECT 'station'::text AS kind, ids.id
+                 FROM UNNEST($3::uuid[]) AS ids (id)
+                 WHERE NOT EXISTS (
+                     SELECT 1
+                     FROM radio_station_owner
+                     WHERE radio_station_owner.station_id = ids.id
+                       AND radio_station_owner.account_id = $4::uuid
+                 )
+             ) AS unowned
+             ORDER BY kind, id",
+        )
+        .bind(&playlist.show_ids)
+        .bind(&playlist.dj_ids)
+        .bind(&station_ids)
+        .bind(account_id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(ApiError::from)?;
+
+        if !unowned.is_empty() {
+            let offending = unowned
+                .iter()
+                .map(|(kind, id)| format!("{kind}={id}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Ok(UpdateResponse::UnprocessableEntity(Json(ErrorMessage {
+                error: format!("caller does not own referenced resources: {offending}"),
             })));
         }
 
