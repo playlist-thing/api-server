@@ -105,6 +105,9 @@ CREATE TABLE playlist_owner (
     PRIMARY KEY (playlist_id, account_id)
 );
 
+-- the PK starts with playlist_id, so lookups by account (list by owner) need their own index
+CREATE INDEX playlist_owner_account_idx ON playlist_owner (account_id);
+
 -- playlist : item
 -- 1 : N
 CREATE TABLE playlist_item (
