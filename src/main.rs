@@ -15,7 +15,10 @@ use poem_openapi::OpenApiService;
 use sqlx::postgres::PgPoolOptions;
 use tracing_subscriber::EnvFilter;
 
-use playlist_thing_api::{ApiData, auth::AuthState, general, playlist};
+use playlist_thing_api::{
+    ApiData, auth::AuthState, general, middleware::BodySizeLimit, playlist,
+    schema::limits::MAX_REQUEST_BODY_SIZE,
+};
 use url::Url;
 
 fn parse_env_var_array(value: &str) -> Vec<String> {
@@ -163,6 +166,7 @@ async fn async_main() -> Result<()> {
     let route = Route::new()
         .nest("/", api_service)
         .nest("/swagger", ui)
+        .with(BodySizeLimit::new(MAX_REQUEST_BODY_SIZE))
         .with(cors)
         .with(Tracing)
         .data(ApiData {

@@ -546,6 +546,10 @@ impl PlaylistApi {
             return Ok(UpdateResponse::Error(Json(ErrorMessage { error: msg })));
         }
 
+        if let Err(msg) = crate::schema::limits::validate_playlist_limits(&playlist) {
+            return Ok(UpdateResponse::Error(Json(ErrorMessage { error: msg })));
+        }
+
         let pg_pool = &data.pg_pool;
 
         let mut tx = pg_pool.begin().await.map_err(ApiError::from)?;
@@ -662,12 +666,14 @@ impl PlaylistApi {
             .await
             .map_err(ApiError::from)?;
 
-        for owner_id in owner_account_ids {
+        if !owner_account_ids.is_empty() {
             sqlx::query(
-                "INSERT INTO playlist_owner (playlist_id, account_id) VALUES ($1::uuid, $2::uuid)",
+                "INSERT INTO playlist_owner (playlist_id, account_id)
+                 SELECT $1::uuid, account_id
+                 FROM UNNEST($2::uuid[]) AS owner (account_id)",
             )
             .bind(playlist.id)
-            .bind(owner_id)
+            .bind(&owner_account_ids)
             .execute(&mut *tx)
             .await
             .map_err(ApiError::from)?;
@@ -682,57 +688,81 @@ impl PlaylistApi {
         .await
         .map_err(ApiError::from)?;
 
-        for broadcast in &playlist.broadcasts {
+        if !playlist.broadcasts.is_empty() {
+            let starts: Vec<DateTime<Utc>> = playlist.broadcasts.iter().map(|b| b.start).collect();
+            let station_ids: Vec<Option<Uuid>> =
+                playlist.broadcasts.iter().map(|b| b.station_id).collect();
+
             sqlx::query(
-                "INSERT INTO playlist_broadcast (playlist_id, start, station_id) VALUES ($1::uuid, $2, $3::uuid)",
+                "INSERT INTO playlist_broadcast (playlist_id, start, station_id)
+                 SELECT $1::uuid, start, station_id
+                 FROM UNNEST($2::timestamptz[], $3::uuid[]) AS broadcast (start, station_id)",
             )
             .bind(playlist.id)
-            .bind(broadcast.start)
-            .bind(broadcast.station_id)
+            .bind(starts)
+            .bind(station_ids)
             .execute(&mut *tx)
             .await
             .map_err(ApiError::from)?;
         }
 
-        for show_id in &playlist.show_ids {
+        if !playlist.show_ids.is_empty() {
             sqlx::query(
-                "INSERT INTO playlist_show (playlist_id, show_id) VALUES ($1::uuid, $2::uuid)",
+                "INSERT INTO playlist_show (playlist_id, show_id)
+                 SELECT $1::uuid, show_id
+                 FROM UNNEST($2::uuid[]) AS show (show_id)",
             )
             .bind(playlist.id)
-            .bind(show_id)
+            .bind(&playlist.show_ids)
             .execute(&mut *tx)
             .await
             .map_err(ApiError::from)?;
         }
 
-        for dj_id in &playlist.dj_ids {
-            sqlx::query("INSERT INTO playlist_dj (playlist_id, dj_id) VALUES ($1::uuid, $2::uuid)")
-                .bind(playlist.id)
-                .bind(dj_id)
-                .execute(&mut *tx)
-                .await
-                .map_err(ApiError::from)?;
-        }
-
-        for (position, item) in playlist.items.iter().enumerate() {
+        if !playlist.dj_ids.is_empty() {
             sqlx::query(
-                "INSERT INTO playlist_item (playlist_id, content, playlist_position) VALUES ($1::uuid, $2, $3)",
+                "INSERT INTO playlist_dj (playlist_id, dj_id)
+                 SELECT $1::uuid, dj_id
+                 FROM UNNEST($2::uuid[]) AS dj (dj_id)",
             )
             .bind(playlist.id)
-            .bind(sqlx::types::Json(item))
-            .bind(position as i64)
+            .bind(&playlist.dj_ids)
             .execute(&mut *tx)
             .await
             .map_err(ApiError::from)?;
         }
 
-        for (position, item) in playlist.queue.iter().enumerate() {
+        if !playlist.items.is_empty() {
+            let contents: Vec<sqlx::types::Json<&PlaylistItem>> =
+                playlist.items.iter().map(sqlx::types::Json).collect();
+            let positions: Vec<i32> = (0..playlist.items.len() as i32).collect();
+
             sqlx::query(
-                "INSERT INTO playlist_queue_item (playlist_id, content, playlist_position) VALUES ($1::uuid, $2, $3)",
+                "INSERT INTO playlist_item (playlist_id, content, playlist_position)
+                 SELECT $1::uuid, content, position
+                 FROM UNNEST($2::jsonb[], $3::integer[]) AS item (content, position)",
             )
             .bind(playlist.id)
-            .bind(sqlx::types::Json(item))
-            .bind(position as i64)
+            .bind(contents)
+            .bind(positions)
+            .execute(&mut *tx)
+            .await
+            .map_err(ApiError::from)?;
+        }
+
+        if !playlist.queue.is_empty() {
+            let contents: Vec<sqlx::types::Json<&PlaylistItem>> =
+                playlist.queue.iter().map(sqlx::types::Json).collect();
+            let positions: Vec<i32> = (0..playlist.queue.len() as i32).collect();
+
+            sqlx::query(
+                "INSERT INTO playlist_queue_item (playlist_id, content, playlist_position)
+                 SELECT $1::uuid, content, position
+                 FROM UNNEST($2::jsonb[], $3::integer[]) AS item (content, position)",
+            )
+            .bind(playlist.id)
+            .bind(contents)
+            .bind(positions)
             .execute(&mut *tx)
             .await
             .map_err(ApiError::from)?;
