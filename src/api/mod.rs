@@ -3,6 +3,7 @@ use sqlx::PgPool;
 
 use crate::auth::AuthState;
 
+mod error;
 pub mod general;
 pub mod playlist;
 mod responses;

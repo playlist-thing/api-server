@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use crate::api::error::ApiError;
 use crate::api::responses::{ErrorMessage, StatusMessage};
 use crate::api::{ApiAuthorization, ApiData, ApiOptionalAuthorization, ApiTags};
 use crate::schema::playlist::{
@@ -8,7 +9,6 @@ use crate::schema::playlist::{
 };
 use crate::schema::{AirBreak, AirBreakWithBackgroundMusic, BasePlaylistItem, Song, SongMetadata};
 use poem::Result;
-use poem::error::InternalServerError;
 use poem::web::Data;
 use poem_openapi::{
     ApiResponse, OpenApi,
@@ -197,7 +197,7 @@ impl PlaylistApi {
             .bind(owner)
             .fetch_one(pg_pool)
             .await
-            .map_err(InternalServerError)?;
+            .map_err(ApiError::from)?;
 
             let items: Vec<MaybePublicPlaylistSummary> = sqlx::query_as(
                 "SELECT
@@ -218,7 +218,7 @@ impl PlaylistApi {
             .bind(offset)
             .fetch_all(pg_pool)
             .await
-            .map_err(InternalServerError)?
+            .map_err(ApiError::from)?
             .into_iter()
             .map(MaybePublicPlaylistSummary::PlaylistSummary)
             .collect();
@@ -236,7 +236,7 @@ impl PlaylistApi {
                 sqlx::query_scalar("SELECT COUNT(*) FROM playlist WHERE playlist.public = TRUE")
                     .fetch_one(pg_pool)
                     .await
-                    .map_err(InternalServerError)?;
+                    .map_err(ApiError::from)?;
 
             let items: Vec<MaybePublicPlaylistSummary> = sqlx::query_as(
                 "SELECT
@@ -253,7 +253,7 @@ impl PlaylistApi {
             .bind(offset)
             .fetch_all(pg_pool)
             .await
-            .map_err(InternalServerError)?
+            .map_err(ApiError::from)?
             .into_iter()
             .map(MaybePublicPlaylistSummary::PublicPlaylistSummary)
             .collect();
@@ -296,7 +296,7 @@ impl PlaylistApi {
 
         let pg_pool = &data.pg_pool;
 
-        let mut tx = pg_pool.begin().await.map_err(InternalServerError)?;
+        let mut tx = pg_pool.begin().await.map_err(ApiError::from)?;
 
         let authorized = if let Some(account_id) = account_id {
             let authorized: bool = sqlx::query_scalar(
@@ -307,7 +307,7 @@ impl PlaylistApi {
             .bind(account_id)
             .fetch_one(&mut *tx)
             .await
-            .map_err(InternalServerError)?;
+            .map_err(ApiError::from)?;
 
             authorized
         } else {
@@ -335,7 +335,7 @@ impl PlaylistApi {
             .bind(id)
             .fetch_one(&mut *tx)
             .await
-            .map_err(InternalServerError)?;
+            .map_err(ApiError::from)?;
 
             let dj_ids: Vec<Uuid> = sqlx::query_as(
                 "SELECT dj_id
@@ -345,7 +345,7 @@ impl PlaylistApi {
             .bind(id)
             .fetch_all(&mut *tx)
             .await
-            .map_err(InternalServerError)?
+            .map_err(ApiError::from)?
             .into_iter()
             .map(|(x,)| x)
             .collect();
@@ -358,7 +358,7 @@ impl PlaylistApi {
             .bind(id)
             .fetch_all(&mut *tx)
             .await
-            .map_err(InternalServerError)?
+            .map_err(ApiError::from)?
             .into_iter()
             .map(|(x,)| x)
             .collect();
@@ -371,7 +371,7 @@ impl PlaylistApi {
             .bind(id)
             .fetch_all(&mut *tx)
             .await
-            .map_err(InternalServerError)?;
+            .map_err(ApiError::from)?;
 
             let items: Vec<PlaylistItem> = sqlx::query_as(
                 "SELECT content
@@ -382,7 +382,7 @@ impl PlaylistApi {
             .bind(id)
             .fetch_all(&mut *tx)
             .await
-            .map_err(InternalServerError)?
+            .map_err(ApiError::from)?
             .into_iter()
             .map(|(sqlx::types::Json(x),)| x)
             .collect();
@@ -396,12 +396,12 @@ impl PlaylistApi {
             .bind(id)
             .fetch_all(&mut *tx)
             .await
-            .map_err(InternalServerError)?
+            .map_err(ApiError::from)?
             .into_iter()
             .map(|(sqlx::types::Json(x),)| x)
             .collect();
 
-            tx.commit().await.map_err(InternalServerError)?;
+            tx.commit().await.map_err(ApiError::from)?;
 
             let playlist = Playlist {
                 id,
@@ -437,7 +437,7 @@ impl PlaylistApi {
             .bind(id)
             .fetch_optional(&mut *tx)
             .await
-            .map_err(InternalServerError)?;
+            .map_err(ApiError::from)?;
 
             let Some(playlist) = playlist else {
                 return Ok(GetResponse::NotFound(Json(ErrorMessage {
@@ -453,7 +453,7 @@ impl PlaylistApi {
             .bind(id)
             .fetch_all(&mut *tx)
             .await
-            .map_err(InternalServerError)?
+            .map_err(ApiError::from)?
             .into_iter()
             .map(|(x,)| x)
             .collect();
@@ -466,7 +466,7 @@ impl PlaylistApi {
             .bind(id)
             .fetch_all(&mut *tx)
             .await
-            .map_err(InternalServerError)?
+            .map_err(ApiError::from)?
             .into_iter()
             .map(|(x,)| x)
             .collect();
@@ -479,7 +479,7 @@ impl PlaylistApi {
             .bind(id)
             .fetch_all(&mut *tx)
             .await
-            .map_err(InternalServerError)?;
+            .map_err(ApiError::from)?;
 
             let items: Vec<PlaylistItem> = sqlx::query_as(
                 "SELECT content
@@ -490,13 +490,13 @@ impl PlaylistApi {
             .bind(id)
             .fetch_all(&mut *tx)
             .await
-            .map_err(InternalServerError)?
+            .map_err(ApiError::from)?
             .into_iter()
             .map(|(sqlx::types::Json(x),)| x)
             .map(censor_playlist_item)
             .collect();
 
-            tx.commit().await.map_err(InternalServerError)?;
+            tx.commit().await.map_err(ApiError::from)?;
 
             let public_playlist = PublicPlaylist {
                 id,
@@ -545,7 +545,7 @@ impl PlaylistApi {
 
         let pg_pool = &data.pg_pool;
 
-        let mut tx = pg_pool.begin().await.map_err(InternalServerError)?;
+        let mut tx = pg_pool.begin().await.map_err(ApiError::from)?;
 
         let authorized: bool = sqlx::query_scalar(
             "SELECT
@@ -556,7 +556,7 @@ impl PlaylistApi {
         .bind(account_id)
         .fetch_one(&mut *tx)
         .await
-        .map_err(InternalServerError)?;
+        .map_err(ApiError::from)?;
 
         if !authorized {
             return Ok(UpdateResponse::NotFound(Json(ErrorMessage {
@@ -570,13 +570,13 @@ impl PlaylistApi {
         .bind(playlist.id)
         .fetch_all(&mut *tx)
         .await
-        .map_err(InternalServerError)?;
+        .map_err(ApiError::from)?;
 
         sqlx::query("DELETE FROM playlist WHERE id = $1::uuid")
             .bind(playlist.id)
             .execute(&mut *tx)
             .await
-            .map_err(InternalServerError)?;
+            .map_err(ApiError::from)?;
 
         sqlx::query(
             "INSERT INTO playlist (id, name, slug, description, public, broadcast_duration_ms, created_at, last_modified_at)
@@ -592,13 +592,13 @@ impl PlaylistApi {
         .bind(playlist.last_modified_at)
         .execute(&mut *tx)
         .await
-        .map_err(InternalServerError)?;
+        .map_err(ApiError::from)?;
 
         sqlx::query("INSERT INTO account (id) VALUES ($1::uuid) ON CONFLICT (id) DO NOTHING")
             .bind(account_id)
             .execute(&mut *tx)
             .await
-            .map_err(InternalServerError)?;
+            .map_err(ApiError::from)?;
 
         for owner_id in owner_account_ids {
             sqlx::query(
@@ -608,7 +608,7 @@ impl PlaylistApi {
             .bind(owner_id)
             .execute(&mut *tx)
             .await
-            .map_err(InternalServerError)?;
+            .map_err(ApiError::from)?;
         }
 
         sqlx::query(
@@ -618,7 +618,7 @@ impl PlaylistApi {
         .bind(account_id)
         .execute(&mut *tx)
         .await
-        .map_err(InternalServerError)?;
+        .map_err(ApiError::from)?;
 
         for broadcast in &playlist.broadcasts {
             sqlx::query(
@@ -629,7 +629,7 @@ impl PlaylistApi {
             .bind(broadcast.station_id)
             .execute(&mut *tx)
             .await
-            .map_err(InternalServerError)?;
+            .map_err(ApiError::from)?;
         }
 
         for show_id in &playlist.show_ids {
@@ -640,7 +640,7 @@ impl PlaylistApi {
             .bind(show_id)
             .execute(&mut *tx)
             .await
-            .map_err(InternalServerError)?;
+            .map_err(ApiError::from)?;
         }
 
         for dj_id in &playlist.dj_ids {
@@ -649,7 +649,7 @@ impl PlaylistApi {
                 .bind(dj_id)
                 .execute(&mut *tx)
                 .await
-                .map_err(InternalServerError)?;
+                .map_err(ApiError::from)?;
         }
 
         for (position, item) in playlist.items.iter().enumerate() {
@@ -661,7 +661,7 @@ impl PlaylistApi {
             .bind(position as i64)
             .execute(&mut *tx)
             .await
-            .map_err(InternalServerError)?;
+            .map_err(ApiError::from)?;
         }
 
         for (position, item) in playlist.queue.iter().enumerate() {
@@ -673,10 +673,10 @@ impl PlaylistApi {
             .bind(position as i64)
             .execute(&mut *tx)
             .await
-            .map_err(InternalServerError)?;
+            .map_err(ApiError::from)?;
         }
 
-        tx.commit().await.map_err(InternalServerError)?;
+        tx.commit().await.map_err(ApiError::from)?;
 
         Ok(UpdateResponse::Ok(Json(StatusMessage {
             status: "OK".to_string(),
@@ -703,7 +703,7 @@ impl PlaylistApi {
 
         let pg_pool = &data.pg_pool;
 
-        let mut tx = pg_pool.begin().await.map_err(InternalServerError)?;
+        let mut tx = pg_pool.begin().await.map_err(ApiError::from)?;
 
         let playlist_id: Option<Uuid> = sqlx::query_as(
             "SELECT playlist_id
@@ -714,7 +714,7 @@ impl PlaylistApi {
         .bind(account_id)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(InternalServerError)?
+        .map_err(ApiError::from)?
         .map(|(x,)| x);
 
         let Some(playlist_id) = playlist_id else {
@@ -727,9 +727,9 @@ impl PlaylistApi {
             .bind(playlist_id)
             .execute(&mut *tx)
             .await
-            .map_err(InternalServerError)?;
+            .map_err(ApiError::from)?;
 
-        tx.commit().await.map_err(InternalServerError)?;
+        tx.commit().await.map_err(ApiError::from)?;
 
         Ok(DeleteResponse::Ok(Json(StatusMessage {
             status: "OK".to_string(),

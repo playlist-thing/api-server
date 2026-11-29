@@ -19,7 +19,13 @@ enum HealthResponse {
 impl General {
     #[oai(path = "/health", method = "get")]
     async fn health(&self, Data(data): Data<&ApiData>) -> Result<HealthResponse> {
-        let db_ok = sqlx::query("SELECT 1").execute(&data.pg_pool).await.is_ok();
+        let db_ok = match sqlx::query("SELECT 1").execute(&data.pg_pool).await {
+            Ok(_) => true,
+            Err(err) => {
+                tracing::error!(error = %err, "health check database query failed");
+                false
+            }
+        };
 
         if db_ok {
             Ok(HealthResponse::Ok(Json(StatusMessage {
