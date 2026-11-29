@@ -554,21 +554,34 @@ impl PlaylistApi {
 
         let mut tx = pg_pool.begin().await.map_err(ApiError::from)?;
 
-        let authorized: bool = sqlx::query_scalar(
-            "SELECT
-                NOT EXISTS (SELECT 1 FROM playlist WHERE id = $1::uuid)
-                OR EXISTS (SELECT 1 FROM playlist_owner WHERE playlist_id = $1::uuid AND account_id = $2::uuid)",
-        )
-        .bind(playlist.id)
-        .bind(account_id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(ApiError::from)?;
+        // Lock the existing row so concurrent PUTs to the same playlist
+        // serialize, and check ownership while the lock is held. A missing
+        // row means the caller may create it.
+        let existing: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM playlist WHERE id = $1::uuid FOR UPDATE")
+                .bind(playlist.id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(ApiError::from)?;
 
-        if !authorized {
-            return Ok(UpdateResponse::NotFound(Json(ErrorMessage {
-                error: "playlist not found".to_string(),
-            })));
+        if existing.is_some() {
+            let owned: bool = sqlx::query_scalar(
+                "SELECT EXISTS (
+                    SELECT 1 FROM playlist_owner
+                    WHERE playlist_id = $1::uuid AND account_id = $2::uuid
+                )",
+            )
+            .bind(playlist.id)
+            .bind(account_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(ApiError::from)?;
+
+            if !owned {
+                return Ok(UpdateResponse::NotFound(Json(ErrorMessage {
+                    error: "playlist not found".to_string(),
+                })));
+            }
         }
 
         // Every resource the playlist refers to must be owned by the caller.
@@ -630,23 +643,26 @@ impl PlaylistApi {
             })));
         }
 
-        let owner_account_ids: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT account_id FROM playlist_owner WHERE playlist_id = $1::uuid",
-        )
-        .bind(playlist.id)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(ApiError::from)?;
-
-        sqlx::query("DELETE FROM playlist WHERE id = $1::uuid")
-            .bind(playlist.id)
-            .execute(&mut *tx)
-            .await
-            .map_err(ApiError::from)?;
-
-        sqlx::query(
+        // Upsert the playlist row. `created_at` is left untouched on update;
+        // the ownership predicate in the conflict branch also protects against
+        // losing the race with a concurrent create by a different account.
+        let upserted: Option<Uuid> = sqlx::query_scalar(
             "INSERT INTO playlist (id, name, slug, description, public, broadcast_duration_ms, created_at, last_modified_at)
-             VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8)",
+             VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8)
+             ON CONFLICT (id) DO UPDATE SET
+                 name = EXCLUDED.name,
+                 slug = EXCLUDED.slug,
+                 description = EXCLUDED.description,
+                 public = EXCLUDED.public,
+                 broadcast_duration_ms = EXCLUDED.broadcast_duration_ms,
+                 last_modified_at = EXCLUDED.last_modified_at
+             WHERE EXISTS (
+                 SELECT 1
+                 FROM playlist_owner
+                 WHERE playlist_owner.playlist_id = EXCLUDED.id
+                   AND playlist_owner.account_id = $9::uuid
+             )
+             RETURNING id",
         )
         .bind(playlist.id)
         .bind(&playlist.name)
@@ -656,28 +672,22 @@ impl PlaylistApi {
         .bind(playlist.broadcast_duration_ms)
         .bind(playlist.created_at)
         .bind(playlist.last_modified_at)
-        .execute(&mut *tx)
+        .bind(account_id)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(ApiError::from)?;
+
+        if upserted.is_none() {
+            return Ok(UpdateResponse::NotFound(Json(ErrorMessage {
+                error: "playlist not found".to_string(),
+            })));
+        }
 
         sqlx::query("INSERT INTO account (id) VALUES ($1::uuid) ON CONFLICT (id) DO NOTHING")
             .bind(account_id)
             .execute(&mut *tx)
             .await
             .map_err(ApiError::from)?;
-
-        if !owner_account_ids.is_empty() {
-            sqlx::query(
-                "INSERT INTO playlist_owner (playlist_id, account_id)
-                 SELECT $1::uuid, account_id
-                 FROM UNNEST($2::uuid[]) AS owner (account_id)",
-            )
-            .bind(playlist.id)
-            .bind(&owner_account_ids)
-            .execute(&mut *tx)
-            .await
-            .map_err(ApiError::from)?;
-        }
 
         sqlx::query(
             "INSERT INTO playlist_owner (playlist_id, account_id) VALUES ($1::uuid, $2::uuid) ON CONFLICT DO NOTHING",
@@ -687,6 +697,39 @@ impl PlaylistApi {
         .execute(&mut *tx)
         .await
         .map_err(ApiError::from)?;
+
+        // Replace the child rows in place; the parent is never deleted, so
+        // concurrent readers never observe a missing playlist and existing
+        // owners are preserved.
+        sqlx::query("DELETE FROM playlist_broadcast WHERE playlist_id = $1::uuid")
+            .bind(playlist.id)
+            .execute(&mut *tx)
+            .await
+            .map_err(ApiError::from)?;
+
+        sqlx::query("DELETE FROM playlist_show WHERE playlist_id = $1::uuid")
+            .bind(playlist.id)
+            .execute(&mut *tx)
+            .await
+            .map_err(ApiError::from)?;
+
+        sqlx::query("DELETE FROM playlist_dj WHERE playlist_id = $1::uuid")
+            .bind(playlist.id)
+            .execute(&mut *tx)
+            .await
+            .map_err(ApiError::from)?;
+
+        sqlx::query("DELETE FROM playlist_item WHERE playlist_id = $1::uuid")
+            .bind(playlist.id)
+            .execute(&mut *tx)
+            .await
+            .map_err(ApiError::from)?;
+
+        sqlx::query("DELETE FROM playlist_queue_item WHERE playlist_id = $1::uuid")
+            .bind(playlist.id)
+            .execute(&mut *tx)
+            .await
+            .map_err(ApiError::from)?;
 
         if !playlist.broadcasts.is_empty() {
             let starts: Vec<DateTime<Utc>> = playlist.broadcasts.iter().map(|b| b.start).collect();
