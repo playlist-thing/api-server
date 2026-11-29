@@ -7,6 +7,7 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_with::{OneOrMany, formats::PreferMany, serde_as};
 use url::Url;
+use uuid::Uuid;
 
 use crate::auth::{
     jwk::{default_allowed_algorithms, fetch_jwks, parse_jwk_alg},
@@ -65,6 +66,18 @@ pub struct Claims {
     #[serde(default)]
     pub aud: Vec<String>,
     pub jti: Option<String>,
+}
+
+impl Claims {
+    /// The `sub` claim parsed as a UUID.
+    ///
+    /// Account ids are UUIDs, so a `sub` that is missing or not a UUID cannot identify an
+    /// account. Callers should treat `None` as "not authorized".
+    pub fn subject_uuid(&self) -> Option<Uuid> {
+        self.sub
+            .as_deref()
+            .and_then(|sub| Uuid::parse_str(sub).ok())
+    }
 }
 
 async fn fetch_config(
@@ -155,5 +168,39 @@ impl AuthState {
             Ok(result) => Ok(result.claims),
             Err(e) => bail!("validation failed due to {e}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn claims_with_sub(sub: Option<&str>) -> Claims {
+        Claims {
+            iss: None,
+            sub: sub.map(str::to_owned),
+            aud: Vec::new(),
+            jti: None,
+        }
+    }
+
+    #[test]
+    fn subject_uuid_parses_valid_uuid() {
+        let uuid = Uuid::from_u128(0x0123_4567_89ab_cdef_0123_4567_89ab_cdef);
+        let claims = claims_with_sub(Some(&uuid.to_string()));
+        assert_eq!(claims.subject_uuid(), Some(uuid));
+    }
+
+    #[test]
+    fn subject_uuid_rejects_invalid_uuid() {
+        for sub in ["", "not-a-uuid", "0123456789abcdef"] {
+            let claims = claims_with_sub(Some(sub));
+            assert_eq!(claims.subject_uuid(), None, "expected None for {sub:?}");
+        }
+    }
+
+    #[test]
+    fn subject_uuid_rejects_missing_sub() {
+        assert_eq!(claims_with_sub(None).subject_uuid(), None);
     }
 }

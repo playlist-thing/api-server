@@ -163,7 +163,7 @@ impl PlaylistApi {
                         error: "not authorized".to_string(),
                     })));
                 };
-                let Some(account_id) = claims.sub else {
+                let Some(account_id) = claims.subject_uuid() else {
                     return Ok(ListResponse::Unauthorized(Json(ErrorMessage {
                         error: "not authorized".to_string(),
                     })));
@@ -180,11 +180,7 @@ impl PlaylistApi {
         let offset = offset.unwrap_or(0).max(0);
 
         if let Some(owner) = owner {
-            let authorized = if let Some(account_id) = account_id {
-                owner.to_string() == account_id
-            } else {
-                false
-            };
+            let authorized = account_id == Some(owner);
 
             if !authorized {
                 return Ok(ListResponse::Forbidden(Json(ErrorMessage {
@@ -287,7 +283,7 @@ impl PlaylistApi {
                         error: "not authorized".to_string(),
                     })));
                 };
-                let Some(account_id) = claims.sub else {
+                let Some(account_id) = claims.subject_uuid() else {
                     return Ok(GetResponse::Unauthorized(Json(ErrorMessage {
                         error: "not authorized".to_string(),
                     })));
@@ -308,7 +304,7 @@ impl PlaylistApi {
                     EXISTS (SELECT 1 FROM playlist_owner WHERE playlist_id = $1::uuid AND account_id = $2::uuid)",
             )
             .bind(id)
-            .bind(&account_id)
+            .bind(account_id)
             .fetch_one(&mut *tx)
             .await
             .map_err(InternalServerError)?;
@@ -537,7 +533,7 @@ impl PlaylistApi {
                 error: "not authorized".to_string(),
             })));
         };
-        let Some(account_id) = claims.sub else {
+        let Some(account_id) = claims.subject_uuid() else {
             return Ok(UpdateResponse::Unauthorized(Json(ErrorMessage {
                 error: "not authorized".to_string(),
             })));
@@ -557,7 +553,7 @@ impl PlaylistApi {
                 OR EXISTS (SELECT 1 FROM playlist_owner WHERE playlist_id = $1::uuid AND account_id = $2::uuid)",
         )
         .bind(playlist.id)
-        .bind(&account_id)
+        .bind(account_id)
         .fetch_one(&mut *tx)
         .await
         .map_err(InternalServerError)?;
@@ -599,7 +595,7 @@ impl PlaylistApi {
         .map_err(InternalServerError)?;
 
         sqlx::query("INSERT INTO account (id) VALUES ($1::uuid) ON CONFLICT (id) DO NOTHING")
-            .bind(&account_id)
+            .bind(account_id)
             .execute(&mut *tx)
             .await
             .map_err(InternalServerError)?;
@@ -619,7 +615,7 @@ impl PlaylistApi {
             "INSERT INTO playlist_owner (playlist_id, account_id) VALUES ($1::uuid, $2::uuid) ON CONFLICT DO NOTHING",
         )
         .bind(playlist.id)
-        .bind(&account_id)
+        .bind(account_id)
         .execute(&mut *tx)
         .await
         .map_err(InternalServerError)?;
@@ -699,7 +695,7 @@ impl PlaylistApi {
                 error: "not authorized".to_string(),
             })));
         };
-        let Some(account_id) = claims.sub else {
+        let Some(account_id) = claims.subject_uuid() else {
             return Ok(DeleteResponse::Unauthorized(Json(ErrorMessage {
                 error: "not authorized".to_string(),
             })));
