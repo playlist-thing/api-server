@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 use std::io::IsTerminal;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 
@@ -20,6 +21,12 @@ use playlist_thing_api::{
     schema::limits::MAX_REQUEST_BODY_SIZE,
 };
 use url::Url;
+
+/// Upper bound for establishing a connection to the identity provider.
+const OIDC_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Upper bound for a complete identity provider request (metadata or JWKS).
+const OIDC_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn parse_env_var_array(value: &str) -> Vec<String> {
     value
@@ -126,7 +133,13 @@ async fn async_main() -> Result<()> {
         .context("Failed to run database migrations")?;
     tracing::info!("database migrations applied");
 
-    let http_client = reqwest::Client::new();
+    // Without timeouts a stalled identity provider would hang every request
+    // that needs to verify a token.
+    let http_client = reqwest::Client::builder()
+        .connect_timeout(OIDC_CONNECT_TIMEOUT)
+        .timeout(OIDC_REQUEST_TIMEOUT)
+        .build()
+        .context("Failed to build the HTTP client")?;
     let auth_state = AuthState::new(
         Url::parse(&oauth2_metadata_url).context("Invalid OAUTH2_METADATA_URL")?,
         http_client,

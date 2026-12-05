@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use crate::api::error::ApiError;
 use crate::api::responses::{ErrorMessage, StatusMessage};
 use crate::api::{ApiAuthorization, ApiData, ApiOptionalAuthorization, ApiTags};
+use crate::auth::AuthError;
 use crate::schema::playlist::{
     Broadcast, MaybePublicPlaylist, MaybePublicPlaylistSummary, PaginatedPlaylists, PlaylistItem,
     PlaylistRead, PlaylistWrite, PublicPlaylist,
@@ -19,6 +20,30 @@ use sqlx::types::chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 const MAX_PLAYLISTS_PER_PAGE: i64 = 100;
+
+/// Returns the matching error response when authentication fails.
+///
+/// A bad token is a client error (`401`), while an identity provider outage is
+/// an infrastructure error (`503`). Collapsing both into `401` makes clients
+/// discard valid tokens during an outage.
+macro_rules! auth_error_response {
+    ($response:ident, $err:expr) => {
+        match $err {
+            AuthError::InvalidToken(err) => {
+                tracing::warn!(error = %err, "bearer token rejected");
+                return Ok($response::Unauthorized(Json(ErrorMessage {
+                    error: "not authorized".to_string(),
+                })));
+            }
+            AuthError::IdentityProviderUnavailable(err) => {
+                tracing::error!(error = %err, "identity provider unavailable");
+                return Ok($response::ServiceUnavailable(Json(ErrorMessage {
+                    error: "authentication service unavailable".to_string(),
+                })));
+            }
+        }
+    };
+}
 
 fn censor_base_playlist_item(base_playlist_item: BasePlaylistItem) -> BasePlaylistItem {
     BasePlaylistItem {
@@ -102,6 +127,9 @@ enum ListResponse {
 
     #[oai(status = 403)]
     Forbidden(Json<ErrorMessage>),
+
+    #[oai(status = 503)]
+    ServiceUnavailable(Json<ErrorMessage>),
 }
 
 #[derive(ApiResponse)]
@@ -114,6 +142,9 @@ enum GetResponse {
 
     #[oai(status = 404)]
     NotFound(Json<ErrorMessage>),
+
+    #[oai(status = 503)]
+    ServiceUnavailable(Json<ErrorMessage>),
 }
 
 #[derive(ApiResponse)]
@@ -132,6 +163,9 @@ enum UpdateResponse {
 
     #[oai(status = 422)]
     UnprocessableEntity(Json<ErrorMessage>),
+
+    #[oai(status = 503)]
+    ServiceUnavailable(Json<ErrorMessage>),
 }
 
 #[derive(ApiResponse)]
@@ -144,6 +178,9 @@ enum DeleteResponse {
 
     #[oai(status = 404)]
     NotFound(Json<ErrorMessage>),
+
+    #[oai(status = 503)]
+    ServiceUnavailable(Json<ErrorMessage>),
 }
 
 pub struct PlaylistApi;
@@ -161,18 +198,10 @@ impl PlaylistApi {
     ) -> Result<ListResponse> {
         let account_id = match auth {
             ApiOptionalAuthorization::ApiAuthorization(ApiAuthorization(bearer)) => {
-                let Ok(claims) = data.auth_state.authorize(bearer).await else {
-                    return Ok(ListResponse::Unauthorized(Json(ErrorMessage {
-                        error: "not authorized".to_string(),
-                    })));
-                };
-                let Some(account_id) = claims.subject_uuid() else {
-                    return Ok(ListResponse::Unauthorized(Json(ErrorMessage {
-                        error: "not authorized".to_string(),
-                    })));
-                };
-
-                Some(account_id)
+                Some(match data.auth_state.authorize_account(bearer).await {
+                    Ok(account_id) => account_id,
+                    Err(err) => auth_error_response!(ListResponse, err),
+                })
             }
             ApiOptionalAuthorization::NoAuth => None,
         };
@@ -281,18 +310,10 @@ impl PlaylistApi {
     ) -> Result<GetResponse> {
         let account_id = match auth {
             ApiOptionalAuthorization::ApiAuthorization(ApiAuthorization(bearer)) => {
-                let Ok(claims) = data.auth_state.authorize(bearer).await else {
-                    return Ok(GetResponse::Unauthorized(Json(ErrorMessage {
-                        error: "not authorized".to_string(),
-                    })));
-                };
-                let Some(account_id) = claims.subject_uuid() else {
-                    return Ok(GetResponse::Unauthorized(Json(ErrorMessage {
-                        error: "not authorized".to_string(),
-                    })));
-                };
-
-                Some(account_id)
+                Some(match data.auth_state.authorize_account(bearer).await {
+                    Ok(account_id) => account_id,
+                    Err(err) => auth_error_response!(GetResponse, err),
+                })
             }
             ApiOptionalAuthorization::NoAuth => None,
         };
@@ -531,15 +552,9 @@ impl PlaylistApi {
             })));
         }
 
-        let Ok(claims) = data.auth_state.authorize(bearer).await else {
-            return Ok(UpdateResponse::Unauthorized(Json(ErrorMessage {
-                error: "not authorized".to_string(),
-            })));
-        };
-        let Some(account_id) = claims.subject_uuid() else {
-            return Ok(UpdateResponse::Unauthorized(Json(ErrorMessage {
-                error: "not authorized".to_string(),
-            })));
+        let account_id = match data.auth_state.authorize_account(bearer).await {
+            Ok(account_id) => account_id,
+            Err(err) => auth_error_response!(UpdateResponse, err),
         };
 
         if let Err(msg) = crate::schema::slug::validate_slug_opt(&playlist.slug) {
@@ -826,15 +841,9 @@ impl PlaylistApi {
         Data(data): Data<&ApiData>,
         ApiAuthorization(bearer): ApiAuthorization,
     ) -> Result<DeleteResponse> {
-        let Ok(claims) = data.auth_state.authorize(bearer).await else {
-            return Ok(DeleteResponse::Unauthorized(Json(ErrorMessage {
-                error: "not authorized".to_string(),
-            })));
-        };
-        let Some(account_id) = claims.subject_uuid() else {
-            return Ok(DeleteResponse::Unauthorized(Json(ErrorMessage {
-                error: "not authorized".to_string(),
-            })));
+        let account_id = match data.auth_state.authorize_account(bearer).await {
+            Ok(account_id) => account_id,
+            Err(err) => auth_error_response!(DeleteResponse, err),
         };
 
         let pg_pool = &data.pg_pool;
