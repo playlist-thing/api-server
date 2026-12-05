@@ -4,8 +4,8 @@ use crate::api::error::ApiError;
 use crate::api::responses::{ErrorMessage, StatusMessage};
 use crate::api::{ApiAuthorization, ApiData, ApiOptionalAuthorization, ApiTags};
 use crate::schema::playlist::{
-    Broadcast, MaybePublicPlaylist, MaybePublicPlaylistSummary, PaginatedPlaylists, Playlist,
-    PlaylistItem, PublicPlaylist,
+    Broadcast, MaybePublicPlaylist, MaybePublicPlaylistSummary, PaginatedPlaylists, PlaylistItem,
+    PlaylistRead, PlaylistWrite, PublicPlaylist,
 };
 use crate::schema::{AirBreak, AirBreakWithBackgroundMusic, BasePlaylistItem, Song, SongMetadata};
 use poem::Result;
@@ -406,7 +406,7 @@ impl PlaylistApi {
 
             tx.commit().await.map_err(ApiError::from)?;
 
-            let playlist = Playlist {
+            let playlist = PlaylistRead {
                 id,
                 name: playlist.name,
                 slug: playlist.slug,
@@ -521,7 +521,7 @@ impl PlaylistApi {
     async fn update(
         &self,
         id: Path<Uuid>,
-        playlist: Json<Playlist>,
+        playlist: Json<PlaylistWrite>,
         Data(data): Data<&ApiData>,
         ApiAuthorization(bearer): ApiAuthorization,
     ) -> Result<UpdateResponse> {
@@ -643,24 +643,27 @@ impl PlaylistApi {
             })));
         }
 
-        // Upsert the playlist row. `created_at` is left untouched on update;
-        // the ownership predicate in the conflict branch also protects against
-        // losing the race with a concurrent create by a different account.
+        // Upsert the playlist row. Both timestamps are assigned by the server:
+        // `created_at` is set on insert and preserved on update (it is not in
+        // the conflict branch), while `last_modified_at` is refreshed on every
+        // write. The ownership predicate in the conflict branch also protects
+        // against losing the race with a concurrent create by a different
+        // account.
         let upserted: Option<Uuid> = sqlx::query_scalar(
             "INSERT INTO playlist (id, name, slug, description, public, broadcast_duration_ms, created_at, last_modified_at)
-             VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8)
+             VALUES ($1::uuid, $2, $3, $4, $5, $6, now(), now())
              ON CONFLICT (id) DO UPDATE SET
                  name = EXCLUDED.name,
                  slug = EXCLUDED.slug,
                  description = EXCLUDED.description,
                  public = EXCLUDED.public,
                  broadcast_duration_ms = EXCLUDED.broadcast_duration_ms,
-                 last_modified_at = EXCLUDED.last_modified_at
+                 last_modified_at = now()
              WHERE EXISTS (
                  SELECT 1
                  FROM playlist_owner
                  WHERE playlist_owner.playlist_id = EXCLUDED.id
-                   AND playlist_owner.account_id = $9::uuid
+                   AND playlist_owner.account_id = $7::uuid
              )
              RETURNING id",
         )
@@ -670,8 +673,6 @@ impl PlaylistApi {
         .bind(&playlist.description)
         .bind(playlist.public)
         .bind(playlist.broadcast_duration_ms)
-        .bind(playlist.created_at)
-        .bind(playlist.last_modified_at)
         .bind(account_id)
         .fetch_optional(&mut *tx)
         .await

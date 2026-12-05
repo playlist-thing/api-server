@@ -70,10 +70,34 @@ pub struct Broadcast {
     pub station_id: Option<Uuid>,
 }
 
-/// Playlist data returned and ingested by /playlists/:id API endpoint when authenticated
+/// Playlist data accepted by the /playlists/:id API endpoint.
+///
+/// Timestamps are assigned by the server and are not part of the write payload.
 #[derive(Object)]
 #[oai(rename_all = "camelCase")]
-pub struct Playlist {
+pub struct PlaylistWrite {
+    pub id: Uuid,
+
+    pub name: String,
+    #[oai(validator(pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 64))]
+    pub slug: Option<String>,
+    pub description: String,
+    pub public: bool,
+    pub broadcasts: Vec<Broadcast>,
+    pub broadcast_duration_ms: i64,
+
+    pub items: Vec<PlaylistItem>,
+    pub queue: Vec<PlaylistItem>,
+
+    pub show_ids: Vec<Uuid>,
+
+    pub dj_ids: Vec<Uuid>,
+}
+
+/// Playlist data returned by the /playlists/:id API endpoint when authenticated
+#[derive(Object)]
+#[oai(rename_all = "camelCase")]
+pub struct PlaylistRead {
     pub id: Uuid,
 
     pub name: String,
@@ -118,7 +142,7 @@ pub struct PublicPlaylist {
 
 #[derive(Union)]
 pub enum MaybePublicPlaylist {
-    Playlist(Playlist),
+    Playlist(PlaylistRead),
     PublicPlaylist(PublicPlaylist),
 }
 

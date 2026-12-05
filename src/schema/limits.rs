@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use crate::schema::playlist::{BasePlaylistItem, Playlist, PlaylistItem, SongMetadata};
+use crate::schema::playlist::{BasePlaylistItem, PlaylistItem, PlaylistWrite, SongMetadata};
 
 /// Maximum size of a request body, in bytes.
 pub const MAX_REQUEST_BODY_SIZE: usize = 1024 * 1024;
@@ -29,7 +29,7 @@ pub const MAX_SONG_ATTRIBUTE_KEY_LENGTH: usize = 100;
 pub const MAX_SONG_ATTRIBUTE_VALUE_LENGTH: usize = 1_000;
 
 /// Validate that a playlist payload is within the configured limits.
-pub fn validate_playlist_limits(playlist: &Playlist) -> Result<(), String> {
+pub fn validate_playlist_limits(playlist: &PlaylistWrite) -> Result<(), String> {
     check_length("name", &playlist.name, MAX_PLAYLIST_NAME_LENGTH)?;
     check_length(
         "description",
@@ -141,14 +141,13 @@ fn validate_attributes(attributes: &HashMap<String, String>) -> Result<(), Strin
 
 #[cfg(test)]
 mod tests {
-    use sqlx::types::chrono::Utc;
     use uuid::Uuid;
 
     use super::*;
     use crate::schema::playlist::AirBreak;
 
-    fn playlist() -> Playlist {
-        Playlist {
+    fn playlist() -> PlaylistWrite {
+        PlaylistWrite {
             id: Uuid::nil(),
             name: "name".to_string(),
             slug: None,
@@ -156,8 +155,6 @@ mod tests {
             public: false,
             broadcasts: Vec::new(),
             broadcast_duration_ms: 0,
-            created_at: Utc::now(),
-            last_modified_at: Utc::now(),
             items: Vec::new(),
             queue: Vec::new(),
             show_ids: Vec::new(),

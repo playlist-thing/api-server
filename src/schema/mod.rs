@@ -5,6 +5,6 @@ pub mod slug;
 
 pub use playlist::{
     AirBreak, AirBreakWithBackgroundMusic, BasePlaylistItem, Broadcast, MaybePublicPlaylist,
-    MaybePublicPlaylistSummary, PaginatedPlaylists, Playlist, PlaylistItem, PlaylistSummary,
-    PublicPlaylist, PublicPlaylistSummary, Song, SongMetadata,
+    MaybePublicPlaylistSummary, PaginatedPlaylists, PlaylistItem, PlaylistRead, PlaylistSummary,
+    PlaylistWrite, PublicPlaylist, PublicPlaylistSummary, Song, SongMetadata,
 };
