@@ -4,6 +4,7 @@ use crate::api::error::ApiError;
 use crate::api::responses::{ErrorMessage, StatusMessage};
 use crate::api::{ApiAuthorization, ApiData, ApiOptionalAuthorization, ApiTags};
 use crate::auth::AuthError;
+use crate::schema::fingerprint::{FingerprintContent, playlist_fingerprint};
 use crate::schema::playlist::{
     Broadcast, MaybePublicPlaylist, MaybePublicPlaylistSummary, PaginatedPlaylists, PlaylistItem,
     PlaylistRead, PlaylistWrite, PublicPlaylist,
@@ -427,8 +428,22 @@ impl PlaylistApi {
 
             tx.commit().await.map_err(ApiError::from)?;
 
+            let fingerprint = playlist_fingerprint(&FingerprintContent {
+                name: &playlist.name,
+                slug: playlist.slug.as_deref(),
+                description: &playlist.description,
+                public: playlist.public,
+                broadcasts: &broadcasts,
+                broadcast_duration_ms: playlist.broadcast_duration_ms,
+                items: &items,
+                queue: &queue_items,
+                show_ids: &show_ids,
+                dj_ids: &dj_ids,
+            });
+
             let playlist = PlaylistRead {
                 id,
+                fingerprint,
                 name: playlist.name,
                 slug: playlist.slug,
                 description: playlist.description,

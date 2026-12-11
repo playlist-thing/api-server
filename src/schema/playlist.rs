@@ -3,7 +3,7 @@ use sqlx::types::chrono::{DateTime, Utc};
 use std::collections::HashMap;
 use uuid::Uuid;
 
-#[derive(Object, serde::Deserialize, serde::Serialize)]
+#[derive(Object, Clone, serde::Deserialize, serde::Serialize)]
 #[oai(rename_all = "camelCase")]
 #[serde(rename_all = "camelCase")]
 pub struct BasePlaylistItem {
@@ -17,7 +17,7 @@ pub struct BasePlaylistItem {
     pub start_offset_ms: Option<i64>,
 }
 
-#[derive(Object, serde::Deserialize, serde::Serialize)]
+#[derive(Object, Clone, serde::Deserialize, serde::Serialize)]
 pub struct SongMetadata {
     pub artist: String,
     pub title: String,
@@ -28,7 +28,7 @@ pub struct SongMetadata {
     pub attributes: HashMap<String, String>,
 }
 
-#[derive(Object, serde::Deserialize, serde::Serialize)]
+#[derive(Object, Clone, serde::Deserialize, serde::Serialize)]
 pub struct Song {
     #[oai(flatten)]
     #[serde(flatten)]
@@ -37,14 +37,14 @@ pub struct Song {
     pub content: SongMetadata,
 }
 
-#[derive(Object, serde::Deserialize, serde::Serialize)]
+#[derive(Object, Clone, serde::Deserialize, serde::Serialize)]
 pub struct AirBreak {
     #[oai(flatten)]
     #[serde(flatten)]
     pub base: BasePlaylistItem,
 }
 
-#[derive(Object, serde::Deserialize, serde::Serialize)]
+#[derive(Object, Clone, serde::Deserialize, serde::Serialize)]
 pub struct AirBreakWithBackgroundMusic {
     #[oai(flatten)]
     #[serde(flatten)]
@@ -53,7 +53,7 @@ pub struct AirBreakWithBackgroundMusic {
     pub content: SongMetadata,
 }
 
-#[derive(Union, serde::Deserialize, serde::Serialize)]
+#[derive(Union, Clone, serde::Deserialize, serde::Serialize)]
 #[oai(discriminator_name = "tag")]
 #[serde(tag = "tag")]
 pub enum PlaylistItem {
@@ -62,7 +62,7 @@ pub enum PlaylistItem {
     AirBreakWithBackgroundMusic(AirBreakWithBackgroundMusic),
 }
 
-#[derive(Object, sqlx::FromRow)]
+#[derive(Object, Clone, sqlx::FromRow)]
 #[oai(rename_all = "camelCase")]
 pub struct Broadcast {
     #[oai(serialize_with = "crate::schema::datetime::serialize_dt")]
@@ -73,7 +73,7 @@ pub struct Broadcast {
 /// Playlist data accepted by the /playlists/:id API endpoint.
 ///
 /// Timestamps are assigned by the server and are not part of the write payload.
-#[derive(Object)]
+#[derive(Object, Clone)]
 #[oai(rename_all = "camelCase")]
 pub struct PlaylistWrite {
     pub id: Uuid,
@@ -95,10 +95,16 @@ pub struct PlaylistWrite {
 }
 
 /// Playlist data returned by the /playlists/:id API endpoint when authenticated
-#[derive(Object)]
+#[derive(Object, Clone)]
 #[oai(rename_all = "camelCase")]
 pub struct PlaylistRead {
     pub id: Uuid,
+
+    /// SHA-256 fingerprint of the syncable content.
+    ///
+    /// Identical to the web client's `playlistFingerprint`, so clients can
+    /// compare their local copy with this one to detect out-of-sync playlists.
+    pub fingerprint: String,
 
     pub name: String,
     #[oai(validator(pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 64))]

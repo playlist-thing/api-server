@@ -1,4 +1,5 @@
 pub mod datetime;
+pub mod fingerprint;
 pub mod limits;
 pub mod playlist;
 pub mod slug;

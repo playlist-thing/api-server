@@ -1,0 +1,539 @@
+//! Deterministic fingerprints of a playlist's syncable content.
+//!
+//! This is a port of the web client's `playlistFingerprint`
+//! (`src/lib/schema/fingerprint.ts` in `playlist-thing/playlist-thing`), so the
+//! client and the API compute the same value for the same playlist and can use
+//! it to decide whether their copies are in sync.
+//!
+//! The fingerprint is a SHA-256 hash of canonical JSON:
+//!
+//! - object keys are sorted recursively,
+//! - array order is preserved (so item/queue order matters),
+//! - set-like collections (`broadcasts`, `showIds`, `djIds`) are sorted,
+//! - local-only fields, timestamps and per-session item ids are excluded.
+//!
+//! Keep this module in sync with the client implementation whenever the
+//! playlist schema changes.
+
+use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::fmt::Write as _;
+
+use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+use crate::schema::playlist::{
+    AirBreak, AirBreakWithBackgroundMusic, BasePlaylistItem, Broadcast, PlaylistItem, PlaylistRead,
+    PlaylistWrite, Song, SongMetadata,
+};
+
+/// The parts of a playlist that contribute to its fingerprint.
+///
+/// Local-only metadata (ids, timestamps, sync state) is deliberately absent.
+pub struct FingerprintContent<'a> {
+    pub name: &'a str,
+    pub slug: Option<&'a str>,
+    pub description: &'a str,
+    pub public: bool,
+    pub broadcasts: &'a [Broadcast],
+    pub broadcast_duration_ms: i64,
+    pub items: &'a [PlaylistItem],
+    pub queue: &'a [PlaylistItem],
+    pub show_ids: &'a [Uuid],
+    pub dj_ids: &'a [Uuid],
+}
+
+impl<'a> From<&'a PlaylistRead> for FingerprintContent<'a> {
+    fn from(playlist: &'a PlaylistRead) -> Self {
+        Self {
+            name: &playlist.name,
+            slug: playlist.slug.as_deref(),
+            description: &playlist.description,
+            public: playlist.public,
+            broadcasts: &playlist.broadcasts,
+            broadcast_duration_ms: playlist.broadcast_duration_ms,
+            items: &playlist.items,
+            queue: &playlist.queue,
+            show_ids: &playlist.show_ids,
+            dj_ids: &playlist.dj_ids,
+        }
+    }
+}
+
+impl<'a> From<&'a PlaylistWrite> for FingerprintContent<'a> {
+    fn from(playlist: &'a PlaylistWrite) -> Self {
+        Self {
+            name: &playlist.name,
+            slug: playlist.slug.as_deref(),
+            description: &playlist.description,
+            public: playlist.public,
+            broadcasts: &playlist.broadcasts,
+            broadcast_duration_ms: playlist.broadcast_duration_ms,
+            items: &playlist.items,
+            queue: &playlist.queue,
+            show_ids: &playlist.show_ids,
+            dj_ids: &playlist.dj_ids,
+        }
+    }
+}
+
+impl PlaylistRead {
+    /// Returns this playlist's syncable-content fingerprint.
+    ///
+    /// Identical to [`playlist_fingerprint`] with `FingerprintContent::from(self)`.
+    pub fn fingerprint(&self) -> String {
+        playlist_fingerprint(&self.into())
+    }
+}
+
+impl PlaylistWrite {
+    /// Returns this playlist's syncable-content fingerprint.
+    pub fn fingerprint(&self) -> String {
+        playlist_fingerprint(&self.into())
+    }
+}
+
+/// Computes the deterministic SHA-256 fingerprint of a playlist's syncable
+/// content.
+///
+/// The result is a 64-character lowercase hexadecimal string, identical to the
+/// web client's `playlistFingerprint`.
+pub fn playlist_fingerprint(content: &FingerprintContent<'_>) -> String {
+    let json = canonical_json(&normalize(content));
+
+    let mut hasher = Sha256::new();
+    hasher.update(json.as_bytes());
+    let digest = hasher.finalize();
+
+    let mut fingerprint = String::with_capacity(64);
+    for byte in digest.as_slice() {
+        write!(&mut fingerprint, "{byte:02x}").expect("writing to a String cannot fail");
+    }
+    fingerprint
+}
+
+fn normalize(content: &FingerprintContent<'_>) -> Value {
+    let mut root = Map::new();
+
+    root.insert("name".to_string(), Value::String(content.name.to_string()));
+    root.insert(
+        "slug".to_string(),
+        Value::String(content.slug.unwrap_or_default().to_string()),
+    );
+    root.insert(
+        "description".to_string(),
+        Value::String(content.description.to_string()),
+    );
+    root.insert("public".to_string(), Value::Bool(content.public));
+    root.insert(
+        "broadcasts".to_string(),
+        Value::Array(sorted_broadcasts(content.broadcasts)),
+    );
+    root.insert(
+        "broadcastDurationMs".to_string(),
+        Value::from(content.broadcast_duration_ms),
+    );
+    root.insert(
+        "items".to_string(),
+        Value::Array(content.items.iter().map(playlist_item_value).collect()),
+    );
+    root.insert(
+        "queue".to_string(),
+        Value::Array(content.queue.iter().map(playlist_item_value).collect()),
+    );
+    root.insert("showIds".to_string(), sorted_uuid_values(content.show_ids));
+    root.insert("djIds".to_string(), sorted_uuid_values(content.dj_ids));
+
+    Value::Object(root)
+}
+
+fn sorted_broadcasts(broadcasts: &[Broadcast]) -> Vec<Value> {
+    let mut broadcasts: Vec<(i64, String, &Broadcast)> = broadcasts
+        .iter()
+        .map(|broadcast| {
+            (
+                broadcast.start.timestamp_millis(),
+                station_id_string(broadcast.station_id),
+                broadcast,
+            )
+        })
+        .collect();
+
+    broadcasts.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| compare_utf16(&a.1, &b.1)));
+
+    broadcasts
+        .into_iter()
+        .map(|(start, _, broadcast)| {
+            let mut value = Map::new();
+            value.insert("start".to_string(), Value::from(start));
+            value.insert(
+                "stationId".to_string(),
+                match broadcast.station_id {
+                    Some(station_id) => Value::String(station_id.to_string()),
+                    None => Value::Null,
+                },
+            );
+            Value::Object(value)
+        })
+        .collect()
+}
+
+fn station_id_string(station_id: Option<Uuid>) -> String {
+    station_id.map(|id| id.to_string()).unwrap_or_default()
+}
+
+fn sorted_uuid_values(ids: &[Uuid]) -> Value {
+    let mut ids: Vec<String> = ids.iter().map(Uuid::to_string).collect();
+    ids.sort_by(|a, b| compare_utf16(a, b));
+    Value::Array(ids.into_iter().map(Value::String).collect())
+}
+
+fn playlist_item_value(item: &PlaylistItem) -> Value {
+    let mut value = match item {
+        PlaylistItem::Song(song) => song_value(song),
+        PlaylistItem::AirBreak(air_break) => air_break_value(air_break),
+        PlaylistItem::AirBreakWithBackgroundMusic(air_break_with_background_music) => {
+            air_break_with_background_music_value(air_break_with_background_music)
+        }
+    };
+
+    // The JS union discriminator is `tag`; the Rust enum only carries it at
+    // the type level, so it has to be added explicitly.
+    value.insert(
+        "tag".to_string(),
+        Value::String(
+            match item {
+                PlaylistItem::Song(_) => "Song",
+                PlaylistItem::AirBreak(_) => "AirBreak",
+                PlaylistItem::AirBreakWithBackgroundMusic(_) => "AirBreakWithBackgroundMusic",
+            }
+            .to_string(),
+        ),
+    );
+
+    Value::Object(value)
+}
+
+fn song_value(song: &Song) -> Map<String, Value> {
+    let mut value = base_playlist_item_value(&song.base);
+    value.insert("content".to_string(), song_metadata_value(&song.content));
+    value
+}
+
+fn air_break_value(air_break: &AirBreak) -> Map<String, Value> {
+    base_playlist_item_value(&air_break.base)
+}
+
+fn air_break_with_background_music_value(
+    air_break: &AirBreakWithBackgroundMusic,
+) -> Map<String, Value> {
+    let mut value = base_playlist_item_value(&air_break.base);
+    value.insert(
+        "content".to_string(),
+        song_metadata_value(&air_break.content),
+    );
+    value
+}
+
+fn base_playlist_item_value(base: &BasePlaylistItem) -> Map<String, Value> {
+    let mut value = Map::new();
+    value.insert("durationMs".to_string(), Value::from(base.duration_ms));
+    value.insert(
+        "internalNotes".to_string(),
+        Value::String(base.internal_notes.clone()),
+    );
+    value.insert(
+        "publicNotes".to_string(),
+        Value::String(base.public_notes.clone()),
+    );
+    value.insert(
+        "startOffsetMs".to_string(),
+        match base.start_offset_ms {
+            Some(offset) => Value::from(offset),
+            None => Value::Null,
+        },
+    );
+    value
+}
+
+fn song_metadata_value(metadata: &SongMetadata) -> Value {
+    let mut value = Map::new();
+    value.insert("artist".to_string(), Value::String(metadata.artist.clone()));
+    value.insert("title".to_string(), Value::String(metadata.title.clone()));
+    value.insert("album".to_string(), Value::String(metadata.album.clone()));
+    value.insert(
+        "released".to_string(),
+        Value::String(metadata.released.clone()),
+    );
+    value.insert("label".to_string(), Value::String(metadata.label.clone()));
+    value.insert(
+        "attributes".to_string(),
+        Value::Object(attribute_values(&metadata.attributes)),
+    );
+    Value::Object(value)
+}
+
+fn attribute_values(attributes: &HashMap<String, String>) -> Map<String, Value> {
+    attributes
+        .iter()
+        .map(|(key, value)| (key.clone(), Value::String(value.clone())))
+        .collect()
+}
+
+/// Serializes a JSON value the same way `JSON.stringify` does after the JS
+/// client's `canonicalize` pass: no insignificant whitespace, recursively
+/// sorted object keys and preserved array order.
+fn canonical_json(value: &Value) -> String {
+    let mut output = String::new();
+    write_canonical_json(value, &mut output);
+    output
+}
+
+fn write_canonical_json(value: &Value, output: &mut String) {
+    match value {
+        Value::Null => output.push_str("null"),
+        Value::Bool(true) => output.push_str("true"),
+        Value::Bool(false) => output.push_str("false"),
+        Value::Number(number) => {
+            output.push_str(&number.to_string());
+        }
+        Value::String(string) => {
+            output.push_str(
+                &serde_json::to_string(string).expect("serializing a string cannot fail"),
+            );
+        }
+        Value::Array(values) => {
+            output.push('[');
+            for (index, value) in values.iter().enumerate() {
+                if index > 0 {
+                    output.push(',');
+                }
+                write_canonical_json(value, output);
+            }
+            output.push(']');
+        }
+        Value::Object(object) => {
+            let mut entries: Vec<(&String, &Value)> = object.iter().collect();
+            entries.sort_by(|(a, _), (b, _)| compare_utf16(a, b));
+
+            output.push('{');
+            for (index, (key, value)) in entries.iter().enumerate() {
+                if index > 0 {
+                    output.push(',');
+                }
+                output.push_str(
+                    &serde_json::to_string(key).expect("serializing an object key cannot fail"),
+                );
+                output.push(':');
+                write_canonical_json(value, output);
+            }
+            output.push('}');
+        }
+    }
+}
+
+/// Compares strings by UTF-16 code units, matching the web client's use of
+/// JavaScript string comparison (`<` and `Array.prototype.sort`).
+fn compare_utf16(a: &str, b: &str) -> Ordering {
+    a.encode_utf16().cmp(b.encode_utf16())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::DateTime;
+
+    fn broadcast(start_ms: i64, station_id: Option<&str>) -> Broadcast {
+        Broadcast {
+            start: DateTime::from_timestamp_millis(start_ms).unwrap(),
+            station_id: station_id.map(|id| Uuid::parse_str(id).unwrap()),
+        }
+    }
+
+    fn song_metadata(attributes: &[(&str, &str)]) -> SongMetadata {
+        SongMetadata {
+            artist: "Kate Bush".to_string(),
+            title: "Cloudbusting".to_string(),
+            album: "Hounds of Love".to_string(),
+            released: "1985".to_string(),
+            label: "EMI".to_string(),
+            attributes: attributes
+                .iter()
+                .map(|(key, value)| (key.to_string(), value.to_string()))
+                .collect(),
+        }
+    }
+
+    fn base(duration_ms: i64, internal_notes: &str) -> BasePlaylistItem {
+        BasePlaylistItem {
+            duration_ms,
+            internal_notes: internal_notes.to_string(),
+            public_notes: String::new(),
+            start_offset_ms: None,
+        }
+    }
+
+    /// The fixture from the web client's `examples.ts`, whose fingerprint is
+    /// asserted in `validPlaylistLocal`.
+    fn example_playlist() -> PlaylistRead {
+        PlaylistRead {
+            id: Uuid::parse_str("416556a8-98b0-4ffc-9b5f-62cc591c37ad").unwrap(),
+            name: "Test Playlist".to_string(),
+            slug: Some("test-playlist".to_string()),
+            description: "A test playlist".to_string(),
+            public: true,
+            broadcasts: vec![broadcast(
+                1_234_567_890,
+                Some("c2cb2819-6a7f-43ca-9ebe-8e38781bf079"),
+            )],
+            broadcast_duration_ms: 3_600_000,
+            created_at: DateTime::from_timestamp_millis(1_234_567_890).unwrap(),
+            last_modified_at: DateTime::from_timestamp_millis(1_234_567_890).unwrap(),
+            items: vec![
+                PlaylistItem::Song(Song {
+                    base: base(240_000, "Great track"),
+                    content: song_metadata(&[]),
+                }),
+                PlaylistItem::AirBreak(AirBreak {
+                    base: base(90_000, ""),
+                }),
+            ],
+            queue: Vec::new(),
+            show_ids: vec![Uuid::parse_str("c11e083e-773d-43fe-be2a-162310928c01").unwrap()],
+            dj_ids: vec![Uuid::parse_str("6ceea514-1b68-41ee-b9ab-4f0a0e4089c8").unwrap()],
+            fingerprint: String::new(),
+        }
+    }
+
+    #[test]
+    fn matches_the_web_client_example() {
+        assert_eq!(
+            example_playlist().fingerprint(),
+            "0aa44455508721d210fb162be3716eb38ae48c55bfb2a902e24f4a79a34aa1ac"
+        );
+    }
+
+    #[test]
+    fn read_and_write_types_produce_the_same_fingerprint() {
+        let read = example_playlist();
+        let write = PlaylistWrite {
+            id: read.id,
+            name: read.name.clone(),
+            slug: read.slug.clone(),
+            description: read.description.clone(),
+            public: read.public,
+            broadcasts: read.broadcasts.clone(),
+            broadcast_duration_ms: read.broadcast_duration_ms,
+            items: read.items.clone(),
+            queue: read.queue.clone(),
+            show_ids: read.show_ids.clone(),
+            dj_ids: read.dj_ids.clone(),
+        };
+
+        assert_eq!(read.fingerprint(), write.fingerprint());
+    }
+
+    #[test]
+    fn local_only_fields_and_item_ids_do_not_affect_the_fingerprint() {
+        let mut changed = example_playlist();
+        changed.id = Uuid::parse_str("11111111-1111-4111-8111-111111111111").unwrap();
+        changed.created_at = DateTime::from_timestamp_millis(0).unwrap();
+        changed.last_modified_at = DateTime::from_timestamp_millis(0).unwrap();
+        changed.fingerprint = "different".to_string();
+
+        assert_eq!(example_playlist().fingerprint(), changed.fingerprint());
+    }
+
+    #[test]
+    fn object_key_order_does_not_affect_the_fingerprint() {
+        let mut a = example_playlist();
+        let mut b = example_playlist();
+
+        if let PlaylistItem::Song(song) = &mut a.items[0] {
+            song.content = song_metadata(&[("artist", "a"), ("title", "b")]);
+        }
+        if let PlaylistItem::Song(song) = &mut b.items[0] {
+            song.content = song_metadata(&[("title", "b"), ("artist", "a")]);
+        }
+
+        assert_eq!(a.fingerprint(), b.fingerprint());
+    }
+
+    #[test]
+    fn set_like_collections_are_order_independent() {
+        let a = example_playlist();
+
+        let mut b = example_playlist();
+        b.broadcasts = vec![
+            broadcast(2_000, None),
+            broadcast(1_000, Some("c2cb2819-6a7f-43ca-9ebe-8e38781bf079")),
+        ];
+        let mut c = example_playlist();
+        c.broadcasts = b.broadcasts.iter().cloned().rev().collect();
+
+        assert_eq!(b.fingerprint(), c.fingerprint());
+
+        let mut d = example_playlist();
+        d.show_ids = vec![
+            Uuid::parse_str("c11e083e-773d-43fe-be2a-162310928c01").unwrap(),
+            Uuid::parse_str("b441163b-1ab0-473c-a8d7-e91473a755e8").unwrap(),
+        ];
+        let mut e = d.clone();
+        e.show_ids.reverse();
+
+        assert_ne!(a.fingerprint(), d.fingerprint());
+        assert_eq!(d.fingerprint(), e.fingerprint());
+    }
+
+    #[test]
+    fn content_changes_affect_the_fingerprint() {
+        let original = example_playlist();
+
+        let mut renamed = example_playlist();
+        renamed.name = "Different Name".to_string();
+        assert_ne!(original.fingerprint(), renamed.fingerprint());
+
+        let mut unpublished = example_playlist();
+        unpublished.public = false;
+        assert_ne!(original.fingerprint(), unpublished.fingerprint());
+
+        let mut reordered = example_playlist();
+        reordered.items.reverse();
+        assert_ne!(original.fingerprint(), reordered.fingerprint());
+
+        let mut different_offset = example_playlist();
+        if let PlaylistItem::Song(song) = &mut different_offset.items[0] {
+            song.base.start_offset_ms = Some(1_500);
+        }
+        assert_ne!(original.fingerprint(), different_offset.fingerprint());
+
+        let mut different_queue = example_playlist();
+        different_queue.queue = vec![PlaylistItem::AirBreak(AirBreak {
+            base: base(90_000, ""),
+        })];
+        assert_ne!(original.fingerprint(), different_queue.fingerprint());
+    }
+
+    #[test]
+    fn no_slug_is_hashed_as_the_empty_string() {
+        let mut playlist = example_playlist();
+        playlist.slug = None;
+
+        let mut empty_slug = example_playlist();
+        empty_slug.slug = Some(String::new());
+
+        assert_eq!(playlist.fingerprint(), empty_slug.fingerprint());
+    }
+
+    #[test]
+    fn fingerprint_is_lowercase_hex_sha256() {
+        let fingerprint = example_playlist().fingerprint();
+        assert_eq!(fingerprint.len(), 64);
+        assert!(
+            fingerprint
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        );
+    }
+}
