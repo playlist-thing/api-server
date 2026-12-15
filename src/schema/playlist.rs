@@ -1,7 +1,9 @@
-use poem_openapi::{Object, Union};
-use sqlx::types::chrono::{DateTime, Utc};
 use std::collections::HashMap;
+
+use poem_openapi::{Object, Union};
 use uuid::Uuid;
+
+use crate::schema::Timestamp;
 
 #[derive(Object, Clone, serde::Deserialize, serde::Serialize)]
 #[oai(rename_all = "camelCase")]
@@ -65,8 +67,7 @@ pub enum PlaylistItem {
 #[derive(Object, Clone, sqlx::FromRow)]
 #[oai(rename_all = "camelCase")]
 pub struct Broadcast {
-    #[oai(serialize_with = "crate::schema::datetime::serialize_dt")]
-    pub start: DateTime<Utc>,
+    pub start: Timestamp,
     pub station_id: Option<Uuid>,
 }
 
@@ -113,10 +114,8 @@ pub struct PlaylistRead {
     pub public: bool,
     pub broadcasts: Vec<Broadcast>,
     pub broadcast_duration_ms: i64,
-    #[oai(serialize_with = "crate::schema::datetime::serialize_dt")]
-    pub created_at: DateTime<Utc>,
-    #[oai(serialize_with = "crate::schema::datetime::serialize_dt")]
-    pub last_modified_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub last_modified_at: Timestamp,
 
     pub items: Vec<PlaylistItem>,
     pub queue: Vec<PlaylistItem>,
@@ -162,15 +161,12 @@ pub struct PlaylistSummary {
     #[oai(validator(pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 64))]
     pub slug: Option<String>,
     pub public: bool,
-    #[oai(serialize_with = "crate::schema::datetime::serialize_dt")]
-    pub created_at: DateTime<Utc>,
-    #[oai(serialize_with = "crate::schema::datetime::serialize_dt")]
-    pub last_modified_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub last_modified_at: Timestamp,
 
     pub broadcast_count: i64,
     pub show_count: i64,
-    #[oai(serialize_with = "crate::schema::datetime::serialize_dt_opt")]
-    pub first_broadcast_start: Option<DateTime<Utc>>,
+    pub first_broadcast_start: Option<Timestamp>,
 }
 
 /// Summarized playlist data returned by /playlists API endpoint when not authenticated
@@ -185,8 +181,7 @@ pub struct PublicPlaylistSummary {
 
     pub broadcast_count: i64,
     pub show_count: i64,
-    #[oai(serialize_with = "crate::schema::datetime::serialize_dt_opt")]
-    pub first_broadcast_start: Option<DateTime<Utc>>,
+    pub first_broadcast_start: Option<Timestamp>,
 }
 
 #[derive(Union)]

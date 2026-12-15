@@ -153,7 +153,7 @@ fn sorted_broadcasts(broadcasts: &[Broadcast]) -> Vec<Value> {
         .iter()
         .map(|broadcast| {
             (
-                broadcast.start.timestamp_millis(),
+                broadcast.start.as_millisecond(),
                 station_id_string(broadcast.station_id),
                 broadcast,
             )
@@ -342,11 +342,15 @@ fn compare_utf16(a: &str, b: &str) -> Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::DateTime;
+    use crate::schema::Timestamp;
+
+    fn timestamp(ms: i64) -> Timestamp {
+        jiff::Timestamp::from_millisecond(ms).unwrap().into()
+    }
 
     fn broadcast(start_ms: i64, station_id: Option<&str>) -> Broadcast {
         Broadcast {
-            start: DateTime::from_timestamp_millis(start_ms).unwrap(),
+            start: timestamp(start_ms),
             station_id: station_id.map(|id| Uuid::parse_str(id).unwrap()),
         }
     }
@@ -388,8 +392,8 @@ mod tests {
                 Some("c2cb2819-6a7f-43ca-9ebe-8e38781bf079"),
             )],
             broadcast_duration_ms: 3_600_000,
-            created_at: DateTime::from_timestamp_millis(1_234_567_890).unwrap(),
-            last_modified_at: DateTime::from_timestamp_millis(1_234_567_890).unwrap(),
+            created_at: timestamp(1_234_567_890),
+            last_modified_at: timestamp(1_234_567_890),
             items: vec![
                 PlaylistItem::Song(Song {
                     base: base(240_000, "Great track"),
@@ -438,8 +442,8 @@ mod tests {
     fn local_only_fields_and_item_ids_do_not_affect_the_fingerprint() {
         let mut changed = example_playlist();
         changed.id = Uuid::parse_str("11111111-1111-4111-8111-111111111111").unwrap();
-        changed.created_at = DateTime::from_timestamp_millis(0).unwrap();
-        changed.last_modified_at = DateTime::from_timestamp_millis(0).unwrap();
+        changed.created_at = timestamp(0);
+        changed.last_modified_at = timestamp(0);
         changed.fingerprint = "different".to_string();
 
         assert_eq!(example_playlist().fingerprint(), changed.fingerprint());

@@ -9,7 +9,9 @@ use crate::schema::playlist::{
     Broadcast, MaybePublicPlaylist, MaybePublicPlaylistSummary, PaginatedPlaylists, PlaylistItem,
     PlaylistRead, PlaylistWrite, PublicPlaylist,
 };
-use crate::schema::{AirBreak, AirBreakWithBackgroundMusic, BasePlaylistItem, Song, SongMetadata};
+use crate::schema::{
+    AirBreak, AirBreakWithBackgroundMusic, BasePlaylistItem, Song, SongMetadata, Timestamp,
+};
 use poem::Result;
 use poem::web::Data;
 use poem_openapi::{
@@ -17,7 +19,6 @@ use poem_openapi::{
     param::{Path, Query},
     payload::Json,
 };
-use sqlx::types::chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 const MAX_PLAYLISTS_PER_PAGE: i64 = 100;
@@ -347,8 +348,8 @@ impl PlaylistApi {
                 description: String,
                 public: bool,
                 broadcast_duration_ms: i64,
-                created_at: DateTime<Utc>,
-                last_modified_at: DateTime<Utc>,
+                created_at: Timestamp,
+                last_modified_at: Timestamp,
             }
 
             let playlist: PlaylistQueryResult = sqlx::query_as(
@@ -763,7 +764,7 @@ impl PlaylistApi {
             .map_err(ApiError::from)?;
 
         if !playlist.broadcasts.is_empty() {
-            let starts: Vec<DateTime<Utc>> = playlist.broadcasts.iter().map(|b| b.start).collect();
+            let starts: Vec<Timestamp> = playlist.broadcasts.iter().map(|b| b.start).collect();
             let station_ids: Vec<Option<Uuid>> =
                 playlist.broadcasts.iter().map(|b| b.station_id).collect();
 
