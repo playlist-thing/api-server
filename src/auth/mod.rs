@@ -249,7 +249,7 @@ mod tests {
 
     #[test]
     fn subject_uuid_parses_valid_uuid() {
-        let uuid = Uuid::from_u128(0x0123_4567_89ab_cdef_0123_4567_89ab_cdef);
+        let uuid = Uuid::parse_str("aa1ec94b-8438-4b0a-b18c-52e26de3066e").unwrap();
         let claims = claims_with_sub(Some(&uuid.to_string()));
         assert_eq!(claims.subject_uuid(), Some(uuid));
     }

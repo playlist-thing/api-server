@@ -146,9 +146,13 @@ mod tests {
     use super::*;
     use crate::schema::playlist::AirBreak;
 
+    const PLAYLIST_ID: &str = "01a9174d-fcca-433b-8850-ec6ce27c4639";
+    const ITEM_ID: &str = "a48b2664-9e55-420c-b606-91a5ee3cedec";
+    const LONG_NOTES_ITEM_ID: &str = "56591484-97ff-4df3-ac82-c3a3ef6bf20b";
+
     fn playlist() -> PlaylistWrite {
         PlaylistWrite {
-            id: Uuid::nil(),
+            id: Uuid::parse_str(PLAYLIST_ID).unwrap(),
             name: "name".to_string(),
             slug: None,
             description: String::new(),
@@ -182,6 +186,7 @@ mod tests {
             .map(|_| {
                 PlaylistItem::AirBreak(AirBreak {
                     base: BasePlaylistItem {
+                        id: Uuid::parse_str(ITEM_ID).unwrap(),
                         duration_ms: 0,
                         internal_notes: String::new(),
                         public_notes: String::new(),
@@ -200,6 +205,7 @@ mod tests {
         let mut playlist = playlist();
         playlist.items = vec![PlaylistItem::AirBreak(AirBreak {
             base: BasePlaylistItem {
+                id: Uuid::parse_str(LONG_NOTES_ITEM_ID).unwrap(),
                 duration_ms: 0,
                 internal_notes: "a".repeat(MAX_PLAYLIST_ITEM_NOTES_LENGTH + 1),
                 public_notes: String::new(),

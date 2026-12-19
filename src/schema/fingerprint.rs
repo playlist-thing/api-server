@@ -10,7 +10,7 @@
 //! - object keys are sorted recursively,
 //! - array order is preserved (so item/queue order matters),
 //! - set-like collections (`broadcasts`, `showIds`, `djIds`) are sorted,
-//! - local-only fields, timestamps and per-session item ids are excluded.
+//! - local-only fields, timestamps and item identity are excluded.
 //!
 //! Keep this module in sync with the client implementation whenever the
 //! playlist schema changes.
@@ -30,7 +30,9 @@ use crate::schema::playlist::{
 
 /// The parts of a playlist that contribute to its fingerprint.
 ///
-/// Local-only metadata (ids, timestamps, sync state) is deliberately absent.
+/// Local-only metadata (timestamps, sync state) and item identity are
+/// deliberately absent: the fingerprint measures content, not identity, so two
+/// copies of the same content match even when their item ids differ.
 pub struct FingerprintContent<'a> {
     pub name: &'a str,
     pub slug: Option<&'a str>,
@@ -348,10 +350,10 @@ mod tests {
         jiff::Timestamp::from_millisecond(ms).unwrap().into()
     }
 
-    fn broadcast(start_ms: i64, station_id: Option<&str>) -> Broadcast {
+    fn broadcast(start_ms: i64, station_id: Option<Uuid>) -> Broadcast {
         Broadcast {
             start: timestamp(start_ms),
-            station_id: station_id.map(|id| Uuid::parse_str(id).unwrap()),
+            station_id,
         }
     }
 
@@ -369,8 +371,9 @@ mod tests {
         }
     }
 
-    fn base(duration_ms: i64, internal_notes: &str) -> BasePlaylistItem {
+    fn base(id: &str, duration_ms: i64, internal_notes: &str) -> BasePlaylistItem {
         BasePlaylistItem {
+            id: Uuid::parse_str(id).unwrap(),
             duration_ms,
             internal_notes: internal_notes.to_string(),
             public_notes: String::new(),
@@ -378,29 +381,44 @@ mod tests {
         }
     }
 
-    /// The fixture from the web client's `examples.ts`, whose fingerprint is
-    /// asserted in `validPlaylistLocal`.
+    const EXAMPLE_PLAYLIST_ID: &str = "c5c7b092-b08a-48c5-ac2a-03d97d34d854";
+    const SONG_ITEM_ID: &str = "0f37d41d-df29-436b-b1d8-48c14c341d00";
+    const AIR_BREAK_ITEM_ID: &str = "82ae0fb5-e819-4487-b804-e5dc1b681707";
+    const QUEUE_AIR_BREAK_ITEM_ID: &str = "144d6107-0f66-4d2a-afe3-2eb5ec0281c2";
+    const CHANGED_PLAYLIST_ID: &str = "ce212462-f1f5-4c81-9005-d9ba7c50eb51";
+    const CHANGED_ITEM_ID: &str = "b2b4c327-229b-4f2a-8b7c-f9b4e6ffe208";
+    const SET_BROADCAST_STATION_ID: &str = "44daba3e-ec07-4c6a-9da1-1d6ba00026fc";
+    const SET_SHOW_ID_1: &str = "63beb14c-e453-4684-9dce-a77d9af478b8";
+    const SET_SHOW_ID_2: &str = "2dc8f259-d5a6-4390-9b47-cf82c2d8be6c";
+
+    /// The content fixture from the web client's `examples.ts`, whose
+    /// fingerprint is asserted in `validPlaylistLocal`.
+    ///
+    /// The UUIDs that contribute to the fingerprint (broadcast station, show and
+    /// DJ ids) stay fixed so the cross-client hash remains meaningful. Local
+    /// identities (playlist and item ids) are also static random UUIDs; they are
+    /// excluded from the fingerprint and are covered by separate tests.
     fn example_playlist() -> PlaylistRead {
         PlaylistRead {
-            id: Uuid::parse_str("416556a8-98b0-4ffc-9b5f-62cc591c37ad").unwrap(),
+            id: Uuid::parse_str(EXAMPLE_PLAYLIST_ID).unwrap(),
             name: "Test Playlist".to_string(),
             slug: Some("test-playlist".to_string()),
             description: "A test playlist".to_string(),
             public: true,
             broadcasts: vec![broadcast(
                 1_234_567_890,
-                Some("c2cb2819-6a7f-43ca-9ebe-8e38781bf079"),
+                Some(Uuid::parse_str("c2cb2819-6a7f-43ca-9ebe-8e38781bf079").unwrap()),
             )],
             broadcast_duration_ms: 3_600_000,
             created_at: timestamp(1_234_567_890),
             last_modified_at: timestamp(1_234_567_890),
             items: vec![
                 PlaylistItem::Song(Song {
-                    base: base(240_000, "Great track"),
+                    base: base(SONG_ITEM_ID, 240_000, "Great track"),
                     content: song_metadata(&[]),
                 }),
                 PlaylistItem::AirBreak(AirBreak {
-                    base: base(90_000, ""),
+                    base: base(AIR_BREAK_ITEM_ID, 90_000, ""),
                 }),
             ],
             queue: Vec::new(),
@@ -441,10 +459,16 @@ mod tests {
     #[test]
     fn local_only_fields_and_item_ids_do_not_affect_the_fingerprint() {
         let mut changed = example_playlist();
-        changed.id = Uuid::parse_str("11111111-1111-4111-8111-111111111111").unwrap();
+        changed.id = Uuid::parse_str(CHANGED_PLAYLIST_ID).unwrap();
         changed.created_at = timestamp(0);
         changed.last_modified_at = timestamp(0);
         changed.fingerprint = "different".to_string();
+
+        let new_id = Uuid::parse_str(CHANGED_ITEM_ID).unwrap();
+        match &mut changed.items[0] {
+            PlaylistItem::Song(song) => song.base.id = new_id,
+            _ => unreachable!("the fixture's first item is a song"),
+        }
 
         assert_eq!(example_playlist().fingerprint(), changed.fingerprint());
     }
@@ -471,7 +495,10 @@ mod tests {
         let mut b = example_playlist();
         b.broadcasts = vec![
             broadcast(2_000, None),
-            broadcast(1_000, Some("c2cb2819-6a7f-43ca-9ebe-8e38781bf079")),
+            broadcast(
+                1_000,
+                Some(Uuid::parse_str(SET_BROADCAST_STATION_ID).unwrap()),
+            ),
         ];
         let mut c = example_playlist();
         c.broadcasts = b.broadcasts.iter().cloned().rev().collect();
@@ -480,8 +507,8 @@ mod tests {
 
         let mut d = example_playlist();
         d.show_ids = vec![
-            Uuid::parse_str("c11e083e-773d-43fe-be2a-162310928c01").unwrap(),
-            Uuid::parse_str("b441163b-1ab0-473c-a8d7-e91473a755e8").unwrap(),
+            Uuid::parse_str(SET_SHOW_ID_1).unwrap(),
+            Uuid::parse_str(SET_SHOW_ID_2).unwrap(),
         ];
         let mut e = d.clone();
         e.show_ids.reverse();
@@ -514,7 +541,7 @@ mod tests {
 
         let mut different_queue = example_playlist();
         different_queue.queue = vec![PlaylistItem::AirBreak(AirBreak {
-            base: base(90_000, ""),
+            base: base(QUEUE_AIR_BREAK_ITEM_ID, 90_000, ""),
         })];
         assert_ne!(original.fingerprint(), different_queue.fingerprint());
     }

@@ -110,21 +110,32 @@ CREATE INDEX playlist_owner_account_idx ON playlist_owner (account_id);
 
 -- playlist : item
 -- 1 : N
+-- `item_id` is the client-generated identity of the item and survives
+-- reordering; `playlist_position` is ordering data only.
 CREATE TABLE playlist_item (
     playlist_id uuid REFERENCES playlist (id) ON DELETE CASCADE,
-    playlist_position integer,
+    item_id uuid,
+    playlist_position integer NOT NULL,
     content jsonb NOT NULL,
-    PRIMARY KEY (playlist_id, playlist_position)
+    PRIMARY KEY (playlist_id, item_id),
+    CONSTRAINT playlist_item_content_id_matches CHECK (content ->> 'id' = item_id::text)
 );
+
+CREATE INDEX playlist_item_order_idx ON playlist_item (playlist_id, playlist_position);
 
 -- playlist : queue item
 -- 1 : N
+-- Queue items have the same identity/order split as playlist items.
 CREATE TABLE playlist_queue_item (
     playlist_id uuid REFERENCES playlist (id) ON DELETE CASCADE,
-    playlist_position integer,
+    item_id uuid,
+    playlist_position integer NOT NULL,
     content jsonb NOT NULL,
-    PRIMARY KEY (playlist_id, playlist_position)
+    PRIMARY KEY (playlist_id, item_id),
+    CONSTRAINT playlist_queue_item_content_id_matches CHECK (content ->> 'id' = item_id::text)
 );
+
+CREATE INDEX playlist_queue_item_order_idx ON playlist_queue_item (playlist_id, playlist_position);
 
 CREATE TABLE dj (
     id uuid PRIMARY KEY,

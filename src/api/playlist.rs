@@ -49,6 +49,7 @@ macro_rules! auth_error_response {
 
 fn censor_base_playlist_item(base_playlist_item: BasePlaylistItem) -> BasePlaylistItem {
     BasePlaylistItem {
+        id: base_playlist_item.id,
         duration_ms: base_playlist_item.duration_ms,
         internal_notes: "".to_string(),
         public_notes: base_playlist_item.public_notes,
@@ -403,7 +404,7 @@ impl PlaylistApi {
                 "SELECT content
                     FROM playlist_item
                     WHERE playlist_id = $1
-                    ORDER BY playlist_position",
+                    ORDER BY playlist_position, item_id",
             )
             .bind(id)
             .fetch_all(&mut *tx)
@@ -417,7 +418,7 @@ impl PlaylistApi {
                 "SELECT content
                     FROM playlist_queue_item
                     WHERE playlist_id = $1
-                    ORDER BY playlist_position",
+                    ORDER BY playlist_position, item_id",
             )
             .bind(id)
             .fetch_all(&mut *tx)
@@ -525,7 +526,7 @@ impl PlaylistApi {
                 "SELECT content
                     FROM playlist_item
                     WHERE playlist_id = $1
-                    ORDER BY playlist_position",
+                    ORDER BY playlist_position, item_id",
             )
             .bind(id)
             .fetch_all(&mut *tx)
@@ -578,6 +579,10 @@ impl PlaylistApi {
         }
 
         if let Err(msg) = crate::schema::limits::validate_playlist_limits(&playlist) {
+            return Ok(UpdateResponse::Error(Json(ErrorMessage { error: msg })));
+        }
+
+        if let Err(msg) = playlist.validate_item_ids() {
             return Ok(UpdateResponse::Error(Json(ErrorMessage { error: msg })));
         }
 
@@ -808,16 +813,18 @@ impl PlaylistApi {
         }
 
         if !playlist.items.is_empty() {
+            let item_ids: Vec<Uuid> = playlist.items.iter().map(PlaylistItem::id).collect();
             let contents: Vec<sqlx::types::Json<&PlaylistItem>> =
                 playlist.items.iter().map(sqlx::types::Json).collect();
             let positions: Vec<i32> = (0..playlist.items.len() as i32).collect();
 
             sqlx::query(
-                "INSERT INTO playlist_item (playlist_id, content, playlist_position)
-                 SELECT $1::uuid, content, position
-                 FROM UNNEST($2::jsonb[], $3::integer[]) AS item (content, position)",
+                "INSERT INTO playlist_item (playlist_id, item_id, content, playlist_position)
+                 SELECT $1::uuid, item_id, content, position
+                 FROM UNNEST($2::uuid[], $3::jsonb[], $4::integer[]) AS item (item_id, content, position)",
             )
             .bind(playlist.id)
+            .bind(item_ids)
             .bind(contents)
             .bind(positions)
             .execute(&mut *tx)
@@ -826,16 +833,18 @@ impl PlaylistApi {
         }
 
         if !playlist.queue.is_empty() {
+            let item_ids: Vec<Uuid> = playlist.queue.iter().map(PlaylistItem::id).collect();
             let contents: Vec<sqlx::types::Json<&PlaylistItem>> =
                 playlist.queue.iter().map(sqlx::types::Json).collect();
             let positions: Vec<i32> = (0..playlist.queue.len() as i32).collect();
 
             sqlx::query(
-                "INSERT INTO playlist_queue_item (playlist_id, content, playlist_position)
-                 SELECT $1::uuid, content, position
-                 FROM UNNEST($2::jsonb[], $3::integer[]) AS item (content, position)",
+                "INSERT INTO playlist_queue_item (playlist_id, item_id, content, playlist_position)
+                 SELECT $1::uuid, item_id, content, position
+                 FROM UNNEST($2::uuid[], $3::jsonb[], $4::integer[]) AS item (item_id, content, position)",
             )
             .bind(playlist.id)
+            .bind(item_ids)
             .bind(contents)
             .bind(positions)
             .execute(&mut *tx)
