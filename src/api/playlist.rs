@@ -4,7 +4,6 @@ use crate::api::error::ApiError;
 use crate::api::responses::{ErrorMessage, StatusMessage};
 use crate::api::{ApiAuthorization, ApiData, ApiOptionalAuthorization, ApiTags};
 use crate::auth::AuthError;
-use crate::schema::fingerprint::{FingerprintContent, playlist_fingerprint};
 use crate::schema::playlist::{
     Broadcast, MaybePublicPlaylist, MaybePublicPlaylistSummary, PaginatedPlaylists, PlaylistItem,
     PlaylistRead, PlaylistWrite, PublicPlaylist,
@@ -236,7 +235,7 @@ impl PlaylistApi {
 
             let items: Vec<MaybePublicPlaylistSummary> = sqlx::query_as(
                 "SELECT
-                    playlist.id, playlist.name, playlist.slug,
+                    playlist.id, playlist.fingerprint, playlist.name, playlist.slug,
                     playlist.public, playlist.created_at,
                     playlist.last_modified_at,
                     (SELECT COUNT(*) FROM playlist_broadcast WHERE playlist_broadcast.playlist_id = playlist.id) AS broadcast_count,
@@ -275,7 +274,7 @@ impl PlaylistApi {
 
             let items: Vec<MaybePublicPlaylistSummary> = sqlx::query_as(
                 "SELECT
-                    playlist.id, playlist.name, playlist.slug,
+                    playlist.id, playlist.fingerprint, playlist.name, playlist.slug,
                     (SELECT COUNT(*) FROM playlist_broadcast WHERE playlist_broadcast.playlist_id = playlist.id) AS broadcast_count,
                     (SELECT COUNT(*) FROM playlist_show WHERE playlist_show.playlist_id = playlist.id) AS show_count,
                     (SELECT MIN(playlist_broadcast.start) FROM playlist_broadcast WHERE playlist_broadcast.playlist_id = playlist.id) AS first_broadcast_start
@@ -344,6 +343,7 @@ impl PlaylistApi {
         if authorized {
             #[derive(sqlx::FromRow)]
             struct PlaylistQueryResult {
+                fingerprint: String,
                 name: String,
                 slug: Option<String>,
                 description: String,
@@ -354,7 +354,7 @@ impl PlaylistApi {
             }
 
             let playlist: PlaylistQueryResult = sqlx::query_as(
-                "SELECT name, slug, description, public,
+                "SELECT fingerprint, name, slug, description, public,
                     broadcast_duration_ms, created_at, last_modified_at
                 FROM playlist
                 WHERE id = $1",
@@ -430,22 +430,9 @@ impl PlaylistApi {
 
             tx.commit().await.map_err(ApiError::from)?;
 
-            let fingerprint = playlist_fingerprint(&FingerprintContent {
-                name: &playlist.name,
-                slug: playlist.slug.as_deref(),
-                description: &playlist.description,
-                public: playlist.public,
-                broadcasts: &broadcasts,
-                broadcast_duration_ms: playlist.broadcast_duration_ms,
-                items: &items,
-                queue: &queue_items,
-                show_ids: &show_ids,
-                dj_ids: &dj_ids,
-            });
-
             let playlist = PlaylistRead {
                 id,
-                fingerprint,
+                fingerprint: playlist.fingerprint,
                 name: playlist.name,
                 slug: playlist.slug,
                 description: playlist.description,
@@ -464,6 +451,7 @@ impl PlaylistApi {
         } else {
             #[derive(sqlx::FromRow)]
             struct PlaylistQueryResult {
+                fingerprint: String,
                 name: String,
                 slug: Option<String>,
                 description: String,
@@ -471,7 +459,7 @@ impl PlaylistApi {
             }
 
             let playlist: Option<PlaylistQueryResult> = sqlx::query_as(
-                "SELECT name, slug, description, broadcast_duration_ms
+                "SELECT fingerprint, name, slug, description, broadcast_duration_ms
                 FROM playlist
                 WHERE id = $1 AND public = TRUE",
             )
@@ -541,6 +529,7 @@ impl PlaylistApi {
 
             let public_playlist = PublicPlaylist {
                 id,
+                fingerprint: playlist.fingerprint,
                 name: playlist.name,
                 slug: playlist.slug,
                 description: playlist.description,
@@ -685,21 +674,24 @@ impl PlaylistApi {
         // write. The ownership predicate in the conflict branch also protects
         // against losing the race with a concurrent create by a different
         // account.
+        let fingerprint = playlist.fingerprint();
+
         let upserted: Option<Uuid> = sqlx::query_scalar(
-            "INSERT INTO playlist (id, name, slug, description, public, broadcast_duration_ms, created_at, last_modified_at)
-             VALUES ($1::uuid, $2, $3, $4, $5, $6, now(), now())
+            "INSERT INTO playlist (id, name, slug, description, public, broadcast_duration_ms, fingerprint, created_at, last_modified_at)
+             VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, now(), now())
              ON CONFLICT (id) DO UPDATE SET
                  name = EXCLUDED.name,
                  slug = EXCLUDED.slug,
                  description = EXCLUDED.description,
                  public = EXCLUDED.public,
                  broadcast_duration_ms = EXCLUDED.broadcast_duration_ms,
+                 fingerprint = EXCLUDED.fingerprint,
                  last_modified_at = now()
              WHERE EXISTS (
                  SELECT 1
                  FROM playlist_owner
                  WHERE playlist_owner.playlist_id = EXCLUDED.id
-                   AND playlist_owner.account_id = $7::uuid
+                   AND playlist_owner.account_id = $8::uuid
              )
              RETURNING id",
         )
@@ -709,6 +701,7 @@ impl PlaylistApi {
         .bind(&playlist.description)
         .bind(playlist.public)
         .bind(playlist.broadcast_duration_ms)
+        .bind(fingerprint)
         .bind(account_id)
         .fetch_optional(&mut *tx)
         .await

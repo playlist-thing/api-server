@@ -75,6 +75,7 @@ CREATE TABLE playlist (
     description text NOT NULL,
     public boolean NOT NULL,
     broadcast_duration_ms bigint NOT NULL,
+    fingerprint text NOT NULL,
     created_at timestamp with time zone NOT NULL,
     last_modified_at timestamp with time zone NOT NULL,
     CONSTRAINT slug_not_empty CHECK (btrim(slug) <> '')
