@@ -1,0 +1,32 @@
+# AGENTS.md
+
+## Architecture
+
+- Single Rust 2024 crate, `playlist-thing-api`: Poem/`poem-openapi` on Tokio, PostgreSQL via SQLx, and OIDC/JWT authentication. `src/main.rs` wires configuration, the DB pool, migrations, auth, routes, and middleware; `src/lib.rs` exposes the library modules.
+- Playlist handlers and their SQL live in `src/api/playlist.rs`; wire types, validation, timestamps, and fingerprinting live in `src/schema/`; OIDC discovery, JWT validation, and the JWKS cache live in `src/auth/`.
+- `PUT /playlists/:id` is a transactional full-document upsert, not a patch. It checks path/body ID equality, playlist ownership, and ownership of referenced shows/DJs/stations before replacing child rows. Preserve these checks when changing it.
+- Reads use optional auth; writes require bearer auth. Public playlist responses censor `internalNotes` and song `attributes`; private or non-owned playlist detail returns 404 rather than exposing existence.
+- `PlaylistItem` is a `tag`-discriminated union stored as JSONB in the item/queue tables. Item IDs are client-generated, stable across reordering, and unique across `items` plus `queue`. Keep `src/schema/fingerprint.rs` synchronized with the web client's fingerprint algorithm when changing the schema.
+
+## Setup and running
+
+- `cargo run` loads `.env` with `dotenvy` and requires reachable PostgreSQL and OIDC discovery/JWKS endpoints at startup. Required variables are `DATABASE_URL`, `OAUTH2_METADATA_URL`, and `OAUTH2_AUDIENCES` (comma-separated and non-empty); see `.env.example`. `.env` is gitignored.
+- Optional variables: `BIND_ADDR` is the listen address (default `0.0.0.0:3000`); `SERVER_ADDR` is the OpenAPI server URL (default `http://localhost:3000/`); `CORS_ALLOWED_ORIGINS` accepts `*` or a comma-separated list; `RUST_LOG` controls logging (default `info`).
+- Startup automatically applies the embedded `sqlx::migrate!()` migrations from `migrations/`; there is no separate migration step in the run or CI commands. Add a new timestamped `.up.sql`/`.down.sql` pair for schema changes.
+- Request bodies are capped at 1 MiB by `BodySizeLimit`; playlist collection and string limits are in `src/schema/limits.rs`. Swagger UI is mounted at `/swagger`, and `GET /health` checks database connectivity.
+
+## Verification
+
+Run the same sequence as `.github/workflows/ci.yml` (CI triggers on pushes and PRs to `trunk`):
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --all-targets --all-features
+cargo test --all-targets --all-features
+cargo build --release
+```
+
+- Run one test with, for example: `cargo test --all-targets --all-features schema::slug::tests::valid_slugs`.
+- The current tests are unit tests and need no Postgres or OIDC services. There is no handler/DB integration-test harness or Postgres service in CI yet.
+- SQL uses runtime `sqlx::query*` macros, not compile-time checked query macros; `cargo check`/`cargo test` therefore do not validate SQL against a database.
+- There is no `rust-toolchain.toml` or custom rustfmt/Clippy configuration; CI uses the stable toolchain and defaults.
