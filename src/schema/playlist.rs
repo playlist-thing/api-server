@@ -133,6 +133,43 @@ impl PlaylistWrite {
 
         Ok(())
     }
+
+    /// Validates that referenced collections contain no duplicate entries.
+    ///
+    /// The database enforces uniqueness with primary keys on
+    /// `(playlist_id, start)`, `(playlist_id, show_id)` and `(playlist_id, dj_id)`.
+    /// Duplicate values within a single payload would otherwise surface as a
+    /// generic 409 from the unique-violation mapping; rejecting them here
+    /// turns the error into a descriptive 422 that names the offending value.
+    pub fn validate_unique_references(&self) -> Result<(), String> {
+        let mut seen_starts = HashSet::with_capacity(self.broadcasts.len());
+        for (index, broadcast) in self.broadcasts.iter().enumerate() {
+            if !seen_starts.insert(broadcast.start) {
+                return Err(format!(
+                    "broadcasts[{index}].start duplicates another broadcast start: {}",
+                    broadcast.start
+                ));
+            }
+        }
+
+        let mut seen_shows = HashSet::with_capacity(self.show_ids.len());
+        for (index, show_id) in self.show_ids.iter().enumerate() {
+            if !seen_shows.insert(show_id) {
+                return Err(format!(
+                    "showIds[{index}] duplicates another show id: {show_id}"
+                ));
+            }
+        }
+
+        let mut seen_djs = HashSet::with_capacity(self.dj_ids.len());
+        for (index, dj_id) in self.dj_ids.iter().enumerate() {
+            if !seen_djs.insert(dj_id) {
+                return Err(format!("djIds[{index}] duplicates another dj id: {dj_id}"));
+            }
+        }
+
+        Ok(())
+    }
 }
 
 /// Playlist data returned by the /playlists/:id API endpoint when authenticated
@@ -327,5 +364,73 @@ mod tests {
 
         let deserialized: PlaylistItem = serde_json::from_value(json).unwrap();
         assert_eq!(deserialized.id(), id);
+    }
+
+    const UNIQUE_SHOW_ID_1: &str = "a1b2c3d4-1111-4a1b-8c2d-3e4f5a6b7c8d";
+    const UNIQUE_SHOW_ID_2: &str = "b2c3d4e5-2222-4b2c-9d3e-4f5a6b7c8d9e";
+    const DUPLICATE_SHOW_ID: &str = "c3d4e5f6-3333-4c3d-8e4f-5a6b7c8d9e0f";
+    const UNIQUE_DJ_ID_1: &str = "d4e5f6a7-4444-4d4e-9f5a-6b7c8d9e0f1a";
+    const UNIQUE_DJ_ID_2: &str = "e5f6a7b8-5555-4e5f-8a6b-7c8d9e0f1a2b";
+    const DUPLICATE_DJ_ID: &str = "f6a7b8c9-6666-4f6a-9b7c-8d9e0f1a2b3c";
+
+    fn broadcast(start_millis: i64) -> Broadcast {
+        Broadcast {
+            start: Timestamp::from(jiff::Timestamp::from_millisecond(start_millis).unwrap()),
+            station_id: None,
+        }
+    }
+
+    #[test]
+    fn unique_references_are_accepted() {
+        let mut playlist = playlist(Vec::new(), Vec::new());
+        playlist.broadcasts = vec![broadcast(1_000), broadcast(2_000)];
+        playlist.show_ids = vec![
+            Uuid::parse_str(UNIQUE_SHOW_ID_1).unwrap(),
+            Uuid::parse_str(UNIQUE_SHOW_ID_2).unwrap(),
+        ];
+        playlist.dj_ids = vec![
+            Uuid::parse_str(UNIQUE_DJ_ID_1).unwrap(),
+            Uuid::parse_str(UNIQUE_DJ_ID_2).unwrap(),
+        ];
+
+        assert!(playlist.validate_unique_references().is_ok());
+    }
+
+    #[test]
+    fn duplicate_broadcast_starts_are_rejected() {
+        let mut playlist = playlist(Vec::new(), Vec::new());
+        playlist.broadcasts = vec![broadcast(1_000), broadcast(1_000)];
+
+        let error = playlist.validate_unique_references().unwrap_err();
+        assert!(
+            error.contains("broadcasts[1].start duplicates another broadcast start"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn duplicate_show_ids_are_rejected() {
+        let mut playlist = playlist(Vec::new(), Vec::new());
+        let duplicate = Uuid::parse_str(DUPLICATE_SHOW_ID).unwrap();
+        playlist.show_ids = vec![duplicate, duplicate];
+
+        let error = playlist.validate_unique_references().unwrap_err();
+        assert_eq!(
+            error,
+            format!("showIds[1] duplicates another show id: {duplicate}")
+        );
+    }
+
+    #[test]
+    fn duplicate_dj_ids_are_rejected() {
+        let mut playlist = playlist(Vec::new(), Vec::new());
+        let duplicate = Uuid::parse_str(DUPLICATE_DJ_ID).unwrap();
+        playlist.dj_ids = vec![duplicate, duplicate];
+
+        let error = playlist.validate_unique_references().unwrap_err();
+        assert_eq!(
+            error,
+            format!("djIds[1] duplicates another dj id: {duplicate}")
+        );
     }
 }

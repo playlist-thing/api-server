@@ -575,6 +575,12 @@ impl PlaylistApi {
             return Ok(UpdateResponse::Error(Json(ErrorMessage { error: msg })));
         }
 
+        if let Err(msg) = playlist.validate_unique_references() {
+            return Ok(UpdateResponse::UnprocessableEntity(Json(ErrorMessage {
+                error: msg,
+            })));
+        }
+
         let pg_pool = &data.pg_pool;
 
         let mut tx = pg_pool.begin().await.map_err(ApiError::from)?;
