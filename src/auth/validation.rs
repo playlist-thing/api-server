@@ -43,10 +43,7 @@ impl ClaimsValidationSpec {
         audiences: &Vec<String>,
         oidc_config: &OidcConfig,
     ) -> ClaimsValidationSpec {
-        let mut claims_spec = ClaimsValidationSpec::new().exp(true);
-        if !audiences.is_empty() {
-            claims_spec = claims_spec.aud(audiences);
-        }
+        let mut claims_spec = ClaimsValidationSpec::new().exp(true).aud(audiences);
 
         if let Some(claims_supported) = &oidc_config.claims_supported
             && claims_supported.contains(&"nbf".to_owned())
@@ -95,12 +92,14 @@ pub fn create_validation(alg: &Algorithm, claims_validation: &ClaimsValidationSp
         required_claims.push("nbf");
         validation.validate_nbf = true;
     }
-    if !claims_validation.aud.is_empty() {
-        required_claims.push("aud");
-        validation.set_audience(&claims_validation.aud);
-    } else {
-        validation.validate_aud = false;
-    }
+    // Audience validation is always enforced. An empty audience list is rejected
+    // at startup in main.rs, so this branch must never disable validation.
+    debug_assert!(
+        !claims_validation.aud.is_empty(),
+        "audiences must be non-empty; startup rejects empty OAUTH2_AUDIENCES"
+    );
+    required_claims.push("aud");
+    validation.set_audience(&claims_validation.aud);
     required_claims.push("sub");
     validation.set_required_spec_claims(&required_claims);
     validation

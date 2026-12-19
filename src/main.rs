@@ -102,8 +102,12 @@ async fn async_main() -> Result<()> {
     let database_url = std::env::var("DATABASE_URL").context("No DATABASE_URL provided")?;
     let oauth2_metadata_url =
         std::env::var("OAUTH2_METADATA_URL").context("No OAUTH2_METADATA_URL provided")?;
-    let oauth2_audiences =
-        parse_env_var_array(&std::env::var("OAUTH2_AUDIENCES").unwrap_or_default());
+    let oauth2_audiences = parse_env_var_array(
+        &std::env::var("OAUTH2_AUDIENCES").context("No OAUTH2_AUDIENCES provided")?,
+    );
+    if oauth2_audiences.is_empty() {
+        anyhow::bail!("OAUTH2_AUDIENCES must contain at least one audience");
+    }
     let cors_allowed_origins = std::env::var("CORS_ALLOWED_ORIGINS").unwrap_or("*".to_string());
 
     tracing::info!(
@@ -147,12 +151,6 @@ async fn async_main() -> Result<()> {
     )
     .await
     .context("Failed to initialize authentication state")?;
-
-    if oauth2_audiences.is_empty() {
-        tracing::warn!(
-            "OAUTH2_AUDIENCES is empty: tokens are accepted without audience validation"
-        );
-    }
 
     tracing::info!(
         metadata_url = %oauth2_metadata_url,
