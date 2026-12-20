@@ -10,7 +10,7 @@
 //! - object keys are sorted recursively,
 //! - array order is preserved (so item/queue order matters),
 //! - set-like collections (`broadcasts`, `showIds`, `djIds`) are sorted,
-//! - local-only fields, timestamps and item identity are excluded.
+//! - local-only fields and timestamps are excluded, but item ids are included.
 //!
 //! Keep this module in sync with the client implementation whenever the
 //! playlist schema changes.
@@ -30,9 +30,8 @@ use crate::schema::playlist::{
 
 /// The parts of a playlist that contribute to its fingerprint.
 ///
-/// Local-only metadata (timestamps, sync state) and item identity are
-/// deliberately absent: the fingerprint measures content, not identity, so two
-/// copies of the same content match even when their item ids differ.
+/// Local-only metadata (the playlist id, timestamps and sync state) is
+/// deliberately absent. Item ids are included as part of the item documents.
 pub struct FingerprintContent<'a> {
     pub name: &'a str,
     pub slug: Option<&'a str>,
@@ -240,6 +239,7 @@ fn air_break_with_background_music_value(
 
 fn base_playlist_item_value(base: &BasePlaylistItem) -> Map<String, Value> {
     let mut value = Map::new();
+    value.insert("id".to_string(), Value::String(base.id.to_string()));
     value.insert("durationMs".to_string(), Value::from(base.duration_ms));
     value.insert(
         "internalNotes".to_string(),
@@ -381,9 +381,9 @@ mod tests {
         }
     }
 
-    const EXAMPLE_PLAYLIST_ID: &str = "c5c7b092-b08a-48c5-ac2a-03d97d34d854";
-    const SONG_ITEM_ID: &str = "0f37d41d-df29-436b-b1d8-48c14c341d00";
-    const AIR_BREAK_ITEM_ID: &str = "82ae0fb5-e819-4487-b804-e5dc1b681707";
+    const EXAMPLE_PLAYLIST_ID: &str = "416556a8-98b0-4ffc-9b5f-62cc591c37ad";
+    const SONG_ITEM_ID: &str = "c04f43bc-8806-40b5-86a8-78cd04551a6b";
+    const AIR_BREAK_ITEM_ID: &str = "47ee66b3-8eb4-4184-8675-43fd6390c5a1";
     const QUEUE_AIR_BREAK_ITEM_ID: &str = "144d6107-0f66-4d2a-afe3-2eb5ec0281c2";
     const CHANGED_PLAYLIST_ID: &str = "ce212462-f1f5-4c81-9005-d9ba7c50eb51";
     const CHANGED_ITEM_ID: &str = "b2b4c327-229b-4f2a-8b7c-f9b4e6ffe208";
@@ -391,13 +391,9 @@ mod tests {
     const SET_SHOW_ID_1: &str = "63beb14c-e453-4684-9dce-a77d9af478b8";
     const SET_SHOW_ID_2: &str = "2dc8f259-d5a6-4390-9b47-cf82c2d8be6c";
 
-    /// The content fixture from the web client's `examples.ts`, whose
-    /// fingerprint is asserted in `validPlaylistLocal`.
-    ///
-    /// The UUIDs that contribute to the fingerprint (broadcast station, show and
-    /// DJ ids) stay fixed so the cross-client hash remains meaningful. Local
-    /// identities (playlist and item ids) are also static random UUIDs; they are
-    /// excluded from the fingerprint and are covered by separate tests.
+    /// The content fixture from the web client's `examples.ts`. Ids that
+    /// contribute to the fingerprint, including item ids, match the web fixture
+    /// so the cross-client hash remains meaningful.
     fn example_playlist() -> PlaylistRead {
         PlaylistRead {
             id: Uuid::parse_str(EXAMPLE_PLAYLIST_ID).unwrap(),
@@ -432,7 +428,7 @@ mod tests {
     fn matches_the_web_client_example() {
         assert_eq!(
             example_playlist().fingerprint(),
-            "0aa44455508721d210fb162be3716eb38ae48c55bfb2a902e24f4a79a34aa1ac"
+            "f29ace2ddd4a9ad55a766685eb4a6baeb9ebf0c5fed19828e40b7c57bfac1349"
         );
     }
 
@@ -457,20 +453,44 @@ mod tests {
     }
 
     #[test]
-    fn local_only_fields_and_item_ids_do_not_affect_the_fingerprint() {
+    fn local_only_fields_do_not_affect_the_fingerprint() {
         let mut changed = example_playlist();
         changed.id = Uuid::parse_str(CHANGED_PLAYLIST_ID).unwrap();
         changed.created_at = timestamp(0);
         changed.last_modified_at = timestamp(0);
         changed.fingerprint = "different".to_string();
 
+        assert_eq!(example_playlist().fingerprint(), changed.fingerprint());
+    }
+
+    #[test]
+    fn item_ids_affect_the_fingerprint() {
+        let original = example_playlist();
+        let mut changed = example_playlist();
         let new_id = Uuid::parse_str(CHANGED_ITEM_ID).unwrap();
         match &mut changed.items[0] {
             PlaylistItem::Song(song) => song.base.id = new_id,
             _ => unreachable!("the fixture's first item is a song"),
         }
 
-        assert_eq!(example_playlist().fingerprint(), changed.fingerprint());
+        assert_ne!(original.fingerprint(), changed.fingerprint());
+    }
+
+    #[test]
+    fn queue_item_ids_affect_the_fingerprint() {
+        let mut original = example_playlist();
+        original.queue = vec![PlaylistItem::AirBreak(AirBreak {
+            base: base(QUEUE_AIR_BREAK_ITEM_ID, 90_000, ""),
+        })];
+
+        let mut changed = original.clone();
+        let new_id = Uuid::parse_str(CHANGED_ITEM_ID).unwrap();
+        match &mut changed.queue[0] {
+            PlaylistItem::AirBreak(air_break) => air_break.base.id = new_id,
+            _ => unreachable!("the queue fixture contains an air break"),
+        }
+
+        assert_ne!(original.fingerprint(), changed.fingerprint());
     }
 
     #[test]
