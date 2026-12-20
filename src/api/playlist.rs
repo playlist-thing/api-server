@@ -274,7 +274,7 @@ impl PlaylistApi {
 
             let items: Vec<MaybePublicPlaylistSummary> = sqlx::query_as(
                 "SELECT
-                    playlist.id, playlist.fingerprint, playlist.name, playlist.slug,
+                    playlist.id, playlist.name, playlist.slug,
                     (SELECT COUNT(*) FROM playlist_broadcast WHERE playlist_broadcast.playlist_id = playlist.id) AS broadcast_count,
                     (SELECT COUNT(*) FROM playlist_show WHERE playlist_show.playlist_id = playlist.id) AS show_count,
                     (SELECT MIN(playlist_broadcast.start) FROM playlist_broadcast WHERE playlist_broadcast.playlist_id = playlist.id) AS first_broadcast_start
@@ -451,7 +451,6 @@ impl PlaylistApi {
         } else {
             #[derive(sqlx::FromRow)]
             struct PlaylistQueryResult {
-                fingerprint: String,
                 name: String,
                 slug: Option<String>,
                 description: String,
@@ -459,7 +458,7 @@ impl PlaylistApi {
             }
 
             let playlist: Option<PlaylistQueryResult> = sqlx::query_as(
-                "SELECT fingerprint, name, slug, description, broadcast_duration_ms
+                "SELECT name, slug, description, broadcast_duration_ms
                 FROM playlist
                 WHERE id = $1 AND public = TRUE",
             )
@@ -529,7 +528,6 @@ impl PlaylistApi {
 
             let public_playlist = PublicPlaylist {
                 id,
-                fingerprint: playlist.fingerprint,
                 name: playlist.name,
                 slug: playlist.slug,
                 description: playlist.description,

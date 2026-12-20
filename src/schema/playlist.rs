@@ -208,9 +208,6 @@ pub struct PlaylistRead {
 pub struct PublicPlaylist {
     pub id: Uuid,
 
-    /// SHA-256 fingerprint of the syncable content.
-    pub fingerprint: String,
-
     pub name: String,
     #[oai(validator(pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 64))]
     pub slug: Option<String>,
@@ -257,9 +254,6 @@ pub struct PlaylistSummary {
 #[oai(rename_all = "camelCase")]
 pub struct PublicPlaylistSummary {
     pub id: Uuid,
-
-    /// SHA-256 fingerprint of the syncable content.
-    pub fingerprint: String,
 
     pub name: String,
     #[oai(validator(pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 64))]
