@@ -5,8 +5,8 @@ use crate::api::responses::{ErrorMessage, StatusMessage};
 use crate::api::{ApiAuthorization, ApiData, ApiOptionalAuthorization, ApiTags};
 use crate::auth::AuthError;
 use crate::schema::playlist::{
-    Broadcast, MaybePublicPlaylist, MaybePublicPlaylistSummary, PaginatedPlaylists, PlaylistItem,
-    PlaylistRead, PlaylistWrite, PublicPlaylist,
+    MaybePublicPlaylist, MaybePublicPlaylistSummary, PaginatedPlaylists, PlannedBroadcast,
+    PlaylistItem, PlaylistRead, PlaylistWrite, PublicPlaylist,
 };
 use crate::schema::{
     AirBreak, AirBreakWithBackgroundMusic, BasePlaylistItem, Song, SongMetadata, Timestamp,
@@ -238,9 +238,9 @@ impl PlaylistApi {
                     playlist.id, playlist.fingerprint, playlist.name, playlist.slug,
                     playlist.public, playlist.created_at,
                     playlist.last_modified_at,
-                    (SELECT COUNT(*) FROM playlist_broadcast WHERE playlist_broadcast.playlist_id = playlist.id) AS broadcast_count,
+                    (SELECT COUNT(*) FROM playlist_planned_broadcast WHERE playlist_planned_broadcast.playlist_id = playlist.id) AS broadcast_count,
                     (SELECT COUNT(*) FROM playlist_show WHERE playlist_show.playlist_id = playlist.id) AS show_count,
-                    (SELECT MIN(playlist_broadcast.start) FROM playlist_broadcast WHERE playlist_broadcast.playlist_id = playlist.id) AS first_broadcast_start
+                    (SELECT MIN(playlist_planned_broadcast.start) FROM playlist_planned_broadcast WHERE playlist_planned_broadcast.playlist_id = playlist.id) AS first_broadcast_start
                 FROM playlist
                 JOIN playlist_owner ON playlist_owner.playlist_id = playlist.id
                 WHERE playlist_owner.account_id = $1::uuid
@@ -275,9 +275,9 @@ impl PlaylistApi {
             let items: Vec<MaybePublicPlaylistSummary> = sqlx::query_as(
                 "SELECT
                     playlist.id, playlist.name, playlist.slug,
-                    (SELECT COUNT(*) FROM playlist_broadcast WHERE playlist_broadcast.playlist_id = playlist.id) AS broadcast_count,
+                    (SELECT COUNT(*) FROM playlist_planned_broadcast WHERE playlist_planned_broadcast.playlist_id = playlist.id) AS broadcast_count,
                     (SELECT COUNT(*) FROM playlist_show WHERE playlist_show.playlist_id = playlist.id) AS show_count,
-                    (SELECT MIN(playlist_broadcast.start) FROM playlist_broadcast WHERE playlist_broadcast.playlist_id = playlist.id) AS first_broadcast_start
+                    (SELECT MIN(playlist_planned_broadcast.start) FROM playlist_planned_broadcast WHERE playlist_planned_broadcast.playlist_id = playlist.id) AS first_broadcast_start
                 FROM playlist
                 WHERE playlist.public = TRUE
                 ORDER BY first_broadcast_start DESC NULLS LAST, playlist.id DESC
@@ -348,14 +348,13 @@ impl PlaylistApi {
                 slug: Option<String>,
                 description: String,
                 public: bool,
-                broadcast_duration_ms: i64,
                 created_at: Timestamp,
                 last_modified_at: Timestamp,
             }
 
             let playlist: PlaylistQueryResult = sqlx::query_as(
                 "SELECT fingerprint, name, slug, description, public,
-                    broadcast_duration_ms, created_at, last_modified_at
+                    created_at, last_modified_at
                 FROM playlist
                 WHERE id = $1",
             )
@@ -390,13 +389,13 @@ impl PlaylistApi {
             .map(|(x,)| x)
             .collect();
 
-            let broadcasts: Vec<Broadcast> = sqlx::query_as(
-                "SELECT start, station_id
-                    FROM playlist_broadcast
+            let planned_broadcast: Option<PlannedBroadcast> = sqlx::query_as(
+                "SELECT start, station_id, duration_ms
+                    FROM playlist_planned_broadcast
                     WHERE playlist_id = $1",
             )
             .bind(id)
-            .fetch_all(&mut *tx)
+            .fetch_optional(&mut *tx)
             .await
             .map_err(ApiError::from)?;
 
@@ -437,8 +436,7 @@ impl PlaylistApi {
                 slug: playlist.slug,
                 description: playlist.description,
                 public: playlist.public,
-                broadcasts,
-                broadcast_duration_ms: playlist.broadcast_duration_ms,
+                planned_broadcast,
                 created_at: playlist.created_at,
                 last_modified_at: playlist.last_modified_at,
                 items,
@@ -454,11 +452,10 @@ impl PlaylistApi {
                 name: String,
                 slug: Option<String>,
                 description: String,
-                broadcast_duration_ms: i64,
             }
 
             let playlist: Option<PlaylistQueryResult> = sqlx::query_as(
-                "SELECT name, slug, description, broadcast_duration_ms
+                "SELECT name, slug, description
                 FROM playlist
                 WHERE id = $1 AND public = TRUE",
             )
@@ -499,13 +496,13 @@ impl PlaylistApi {
             .map(|(x,)| x)
             .collect();
 
-            let broadcasts: Vec<Broadcast> = sqlx::query_as(
-                "SELECT start, station_id
-                    FROM playlist_broadcast
+            let planned_broadcast: Option<PlannedBroadcast> = sqlx::query_as(
+                "SELECT start, station_id, duration_ms
+                    FROM playlist_planned_broadcast
                     WHERE playlist_id = $1",
             )
             .bind(id)
-            .fetch_all(&mut *tx)
+            .fetch_optional(&mut *tx)
             .await
             .map_err(ApiError::from)?;
 
@@ -531,8 +528,7 @@ impl PlaylistApi {
                 name: playlist.name,
                 slug: playlist.slug,
                 description: playlist.description,
-                broadcasts,
-                broadcast_duration_ms: playlist.broadcast_duration_ms,
+                planned_broadcast,
                 items,
                 show_ids,
                 dj_ids,
@@ -616,7 +612,7 @@ impl PlaylistApi {
         // Every resource the playlist refers to must be owned by the caller.
         // Missing rows are reported here too, since they cannot be owned.
         let station_ids: Vec<Uuid> = playlist
-            .broadcasts
+            .planned_broadcast
             .iter()
             .filter_map(|broadcast| broadcast.station_id)
             .collect();
@@ -681,21 +677,20 @@ impl PlaylistApi {
         let fingerprint = playlist.fingerprint();
 
         let upserted: Option<Uuid> = sqlx::query_scalar(
-            "INSERT INTO playlist (id, name, slug, description, public, broadcast_duration_ms, fingerprint, created_at, last_modified_at)
-             VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, now(), now())
+            "INSERT INTO playlist (id, name, slug, description, public, fingerprint, created_at, last_modified_at)
+             VALUES ($1::uuid, $2, $3, $4, $5, $6, now(), now())
              ON CONFLICT (id) DO UPDATE SET
                  name = EXCLUDED.name,
                  slug = EXCLUDED.slug,
                  description = EXCLUDED.description,
                  public = EXCLUDED.public,
-                 broadcast_duration_ms = EXCLUDED.broadcast_duration_ms,
                  fingerprint = EXCLUDED.fingerprint,
                  last_modified_at = now()
              WHERE EXISTS (
                  SELECT 1
                  FROM playlist_owner
                  WHERE playlist_owner.playlist_id = EXCLUDED.id
-                   AND playlist_owner.account_id = $8::uuid
+                   AND playlist_owner.account_id = $7::uuid
              )
              RETURNING id",
         )
@@ -704,7 +699,6 @@ impl PlaylistApi {
         .bind(&playlist.slug)
         .bind(&playlist.description)
         .bind(playlist.public)
-        .bind(playlist.broadcast_duration_ms)
         .bind(fingerprint)
         .bind(account_id)
         .fetch_optional(&mut *tx)
@@ -735,7 +729,7 @@ impl PlaylistApi {
         // Replace the child rows in place; the parent is never deleted, so
         // concurrent readers never observe a missing playlist and existing
         // owners are preserved.
-        sqlx::query("DELETE FROM playlist_broadcast WHERE playlist_id = $1::uuid")
+        sqlx::query("DELETE FROM playlist_planned_broadcast WHERE playlist_id = $1::uuid")
             .bind(playlist.id)
             .execute(&mut *tx)
             .await
@@ -765,19 +759,15 @@ impl PlaylistApi {
             .await
             .map_err(ApiError::from)?;
 
-        if !playlist.broadcasts.is_empty() {
-            let starts: Vec<Timestamp> = playlist.broadcasts.iter().map(|b| b.start).collect();
-            let station_ids: Vec<Option<Uuid>> =
-                playlist.broadcasts.iter().map(|b| b.station_id).collect();
-
+        if let Some(broadcast) = playlist.planned_broadcast.as_ref() {
             sqlx::query(
-                "INSERT INTO playlist_broadcast (playlist_id, start, station_id)
-                 SELECT $1::uuid, start, station_id
-                 FROM UNNEST($2::timestamptz[], $3::uuid[]) AS broadcast (start, station_id)",
+                "INSERT INTO playlist_planned_broadcast (playlist_id, start, station_id, duration_ms)
+                 VALUES ($1::uuid, $2, $3::uuid, $4)",
             )
             .bind(playlist.id)
-            .bind(starts)
-            .bind(station_ids)
+            .bind(broadcast.start)
+            .bind(broadcast.station_id)
+            .bind(broadcast.duration_ms)
             .execute(&mut *tx)
             .await
             .map_err(ApiError::from)?;

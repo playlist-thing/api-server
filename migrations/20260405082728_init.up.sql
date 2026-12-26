@@ -74,7 +74,6 @@ CREATE TABLE playlist (
     slug text UNIQUE,
     description text NOT NULL,
     public boolean NOT NULL,
-    broadcast_duration_ms bigint NOT NULL,
     fingerprint text NOT NULL,
     created_at timestamp with time zone NOT NULL,
     last_modified_at timestamp with time zone NOT NULL,
@@ -89,13 +88,13 @@ CREATE TABLE playlist_show (
     PRIMARY KEY (playlist_id, show_id)
 );
 
--- playlist : broadcast
--- 1 : N
-CREATE TABLE playlist_broadcast (
-    playlist_id uuid REFERENCES playlist (id) ON DELETE CASCADE,
-    start timestamp with time zone,
+-- playlist : planned broadcast
+-- 1 : 0..1
+CREATE TABLE playlist_planned_broadcast (
+    playlist_id uuid PRIMARY KEY REFERENCES playlist (id) ON DELETE CASCADE,
+    start timestamp with time zone NOT NULL,
     station_id uuid REFERENCES radio_station (id) ON DELETE SET NULL,
-    PRIMARY KEY (playlist_id, start)
+    duration_ms bigint NOT NULL
 );
 
 -- playlist : owner

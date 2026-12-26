@@ -9,7 +9,7 @@
 //!
 //! - object keys are sorted recursively,
 //! - array order is preserved (so item/queue order matters),
-//! - set-like collections (`broadcasts`, `showIds`, `djIds`) are sorted,
+//! - set-like collections (`showIds`, `djIds`) are sorted,
 //! - local-only fields and timestamps are excluded, but item ids are included.
 //!
 //! Keep this module in sync with the client implementation whenever the
@@ -24,8 +24,8 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::schema::playlist::{
-    AirBreak, AirBreakWithBackgroundMusic, BasePlaylistItem, Broadcast, PlaylistItem, PlaylistRead,
-    PlaylistWrite, Song, SongMetadata,
+    AirBreak, AirBreakWithBackgroundMusic, BasePlaylistItem, PlannedBroadcast, PlaylistItem,
+    PlaylistRead, PlaylistWrite, Song, SongMetadata,
 };
 
 /// The parts of a playlist that contribute to its fingerprint.
@@ -37,8 +37,7 @@ pub struct FingerprintContent<'a> {
     pub slug: Option<&'a str>,
     pub description: &'a str,
     pub public: bool,
-    pub broadcasts: &'a [Broadcast],
-    pub broadcast_duration_ms: i64,
+    pub planned_broadcast: Option<&'a PlannedBroadcast>,
     pub items: &'a [PlaylistItem],
     pub queue: &'a [PlaylistItem],
     pub show_ids: &'a [Uuid],
@@ -52,8 +51,7 @@ impl<'a> From<&'a PlaylistRead> for FingerprintContent<'a> {
             slug: playlist.slug.as_deref(),
             description: &playlist.description,
             public: playlist.public,
-            broadcasts: &playlist.broadcasts,
-            broadcast_duration_ms: playlist.broadcast_duration_ms,
+            planned_broadcast: playlist.planned_broadcast.as_ref(),
             items: &playlist.items,
             queue: &playlist.queue,
             show_ids: &playlist.show_ids,
@@ -69,8 +67,7 @@ impl<'a> From<&'a PlaylistWrite> for FingerprintContent<'a> {
             slug: playlist.slug.as_deref(),
             description: &playlist.description,
             public: playlist.public,
-            broadcasts: &playlist.broadcasts,
-            broadcast_duration_ms: playlist.broadcast_duration_ms,
+            planned_broadcast: playlist.planned_broadcast.as_ref(),
             items: &playlist.items,
             queue: &playlist.queue,
             show_ids: &playlist.show_ids,
@@ -128,12 +125,11 @@ fn normalize(content: &FingerprintContent<'_>) -> Value {
     );
     root.insert("public".to_string(), Value::Bool(content.public));
     root.insert(
-        "broadcasts".to_string(),
-        Value::Array(sorted_broadcasts(content.broadcasts)),
-    );
-    root.insert(
-        "broadcastDurationMs".to_string(),
-        Value::from(content.broadcast_duration_ms),
+        "plannedBroadcast".to_string(),
+        match content.planned_broadcast {
+            Some(broadcast) => planned_broadcast_value(broadcast),
+            None => Value::Null,
+        },
     );
     root.insert(
         "items".to_string(),
@@ -149,39 +145,21 @@ fn normalize(content: &FingerprintContent<'_>) -> Value {
     Value::Object(root)
 }
 
-fn sorted_broadcasts(broadcasts: &[Broadcast]) -> Vec<Value> {
-    let mut broadcasts: Vec<(i64, String, &Broadcast)> = broadcasts
-        .iter()
-        .map(|broadcast| {
-            (
-                broadcast.start.as_millisecond(),
-                station_id_string(broadcast.station_id),
-                broadcast,
-            )
-        })
-        .collect();
-
-    broadcasts.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| compare_utf16(&a.1, &b.1)));
-
-    broadcasts
-        .into_iter()
-        .map(|(start, _, broadcast)| {
-            let mut value = Map::new();
-            value.insert("start".to_string(), Value::from(start));
-            value.insert(
-                "stationId".to_string(),
-                match broadcast.station_id {
-                    Some(station_id) => Value::String(station_id.to_string()),
-                    None => Value::Null,
-                },
-            );
-            Value::Object(value)
-        })
-        .collect()
-}
-
-fn station_id_string(station_id: Option<Uuid>) -> String {
-    station_id.map(|id| id.to_string()).unwrap_or_default()
+fn planned_broadcast_value(broadcast: &PlannedBroadcast) -> Value {
+    let mut value = Map::new();
+    value.insert(
+        "start".to_string(),
+        Value::from(broadcast.start.as_millisecond()),
+    );
+    value.insert(
+        "stationId".to_string(),
+        match broadcast.station_id {
+            Some(station_id) => Value::String(station_id.to_string()),
+            None => Value::Null,
+        },
+    );
+    value.insert("durationMs".to_string(), Value::from(broadcast.duration_ms));
+    Value::Object(value)
 }
 
 fn sorted_uuid_values(ids: &[Uuid]) -> Value {
@@ -350,10 +328,11 @@ mod tests {
         jiff::Timestamp::from_millisecond(ms).unwrap().into()
     }
 
-    fn broadcast(start_ms: i64, station_id: Option<Uuid>) -> Broadcast {
-        Broadcast {
+    fn broadcast(start_ms: i64, station_id: Option<Uuid>) -> PlannedBroadcast {
+        PlannedBroadcast {
             start: timestamp(start_ms),
             station_id,
+            duration_ms: 3_600_000,
         }
     }
 
@@ -401,11 +380,10 @@ mod tests {
             slug: Some("test-playlist".to_string()),
             description: "A test playlist".to_string(),
             public: true,
-            broadcasts: vec![broadcast(
+            planned_broadcast: Some(broadcast(
                 1_234_567_890,
                 Some(Uuid::parse_str("c2cb2819-6a7f-43ca-9ebe-8e38781bf079").unwrap()),
-            )],
-            broadcast_duration_ms: 3_600_000,
+            )),
             created_at: timestamp(1_234_567_890),
             last_modified_at: timestamp(1_234_567_890),
             items: vec![
@@ -428,7 +406,7 @@ mod tests {
     fn matches_the_web_client_example() {
         assert_eq!(
             example_playlist().fingerprint(),
-            "f29ace2ddd4a9ad55a766685eb4a6baeb9ebf0c5fed19828e40b7c57bfac1349"
+            "75eabdc61a9d07b1c23ef1513be9d806ae5790af13b23975f4ac8db98be01c50"
         );
     }
 
@@ -441,8 +419,7 @@ mod tests {
             slug: read.slug.clone(),
             description: read.description.clone(),
             public: read.public,
-            broadcasts: read.broadcasts.clone(),
-            broadcast_duration_ms: read.broadcast_duration_ms,
+            planned_broadcast: read.planned_broadcast.clone(),
             items: read.items.clone(),
             queue: read.queue.clone(),
             show_ids: read.show_ids.clone(),
@@ -510,31 +487,63 @@ mod tests {
 
     #[test]
     fn set_like_collections_are_order_independent() {
-        let a = example_playlist();
+        let original = example_playlist();
 
-        let mut b = example_playlist();
-        b.broadcasts = vec![
-            broadcast(2_000, None),
-            broadcast(
-                1_000,
-                Some(Uuid::parse_str(SET_BROADCAST_STATION_ID).unwrap()),
-            ),
-        ];
-        let mut c = example_playlist();
-        c.broadcasts = b.broadcasts.iter().cloned().rev().collect();
-
-        assert_eq!(b.fingerprint(), c.fingerprint());
-
-        let mut d = example_playlist();
-        d.show_ids = vec![
+        let mut shows = example_playlist();
+        shows.show_ids = vec![
             Uuid::parse_str(SET_SHOW_ID_1).unwrap(),
             Uuid::parse_str(SET_SHOW_ID_2).unwrap(),
         ];
-        let mut e = d.clone();
-        e.show_ids.reverse();
+        let mut reversed_shows = shows.clone();
+        reversed_shows.show_ids.reverse();
 
-        assert_ne!(a.fingerprint(), d.fingerprint());
-        assert_eq!(d.fingerprint(), e.fingerprint());
+        assert_ne!(original.fingerprint(), shows.fingerprint());
+        assert_eq!(shows.fingerprint(), reversed_shows.fingerprint());
+
+        let mut djs = example_playlist();
+        djs.dj_ids = vec![
+            Uuid::parse_str(SET_SHOW_ID_1).unwrap(),
+            Uuid::parse_str(SET_SHOW_ID_2).unwrap(),
+        ];
+        let mut reversed_djs = djs.clone();
+        reversed_djs.dj_ids.reverse();
+
+        assert_ne!(original.fingerprint(), djs.fingerprint());
+        assert_eq!(djs.fingerprint(), reversed_djs.fingerprint());
+    }
+
+    #[test]
+    fn planned_broadcast_presence_affects_the_fingerprint() {
+        let original = example_playlist();
+        let mut without_broadcast = original.clone();
+        without_broadcast.planned_broadcast = None;
+
+        assert_ne!(original.fingerprint(), without_broadcast.fingerprint());
+    }
+
+    #[test]
+    fn planned_broadcast_fields_affect_the_fingerprint() {
+        let original = example_playlist();
+
+        let mut changed_start = original.clone();
+        changed_start.planned_broadcast.as_mut().unwrap().start = timestamp(1_234_567_891);
+        assert_ne!(original.fingerprint(), changed_start.fingerprint());
+
+        let mut changed_station = original.clone();
+        changed_station
+            .planned_broadcast
+            .as_mut()
+            .unwrap()
+            .station_id = Some(Uuid::parse_str(SET_BROADCAST_STATION_ID).unwrap());
+        assert_ne!(original.fingerprint(), changed_station.fingerprint());
+
+        let mut changed_duration = original.clone();
+        changed_duration
+            .planned_broadcast
+            .as_mut()
+            .unwrap()
+            .duration_ms += 1;
+        assert_ne!(original.fingerprint(), changed_duration.fingerprint());
     }
 
     #[test]

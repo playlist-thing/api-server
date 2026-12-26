@@ -16,7 +16,7 @@ DROP TABLE playlist_item;
 
 DROP TABLE playlist_owner;
 
-DROP TABLE playlist_broadcast;
+DROP TABLE playlist_planned_broadcast;
 
 DROP TABLE playlist_show;
 

@@ -6,7 +6,7 @@ pub mod slug;
 
 pub use datetime::Timestamp;
 pub use playlist::{
-    AirBreak, AirBreakWithBackgroundMusic, BasePlaylistItem, Broadcast, MaybePublicPlaylist,
-    MaybePublicPlaylistSummary, PaginatedPlaylists, PlaylistItem, PlaylistRead, PlaylistSummary,
-    PlaylistWrite, PublicPlaylist, PublicPlaylistSummary, Song, SongMetadata,
+    AirBreak, AirBreakWithBackgroundMusic, BasePlaylistItem, MaybePublicPlaylist,
+    MaybePublicPlaylistSummary, PaginatedPlaylists, PlannedBroadcast, PlaylistItem, PlaylistRead,
+    PlaylistSummary, PlaylistWrite, PublicPlaylist, PublicPlaylistSummary, Song, SongMetadata,
 };

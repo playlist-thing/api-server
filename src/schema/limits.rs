@@ -14,7 +14,6 @@ pub const MAX_REQUEST_BODY_SIZE: usize = 1024 * 1024;
 
 pub const MAX_PLAYLIST_ITEMS: usize = 1_000;
 pub const MAX_PLAYLIST_QUEUE_ITEMS: usize = 1_000;
-pub const MAX_PLAYLIST_BROADCASTS: usize = 1_000;
 pub const MAX_PLAYLIST_SHOW_IDS: usize = 100;
 pub const MAX_PLAYLIST_DJ_IDS: usize = 100;
 
@@ -37,11 +36,6 @@ pub fn validate_playlist_limits(playlist: &PlaylistWrite) -> Result<(), String> 
         MAX_PLAYLIST_DESCRIPTION_LENGTH,
     )?;
 
-    check_count(
-        "broadcasts",
-        playlist.broadcasts.len(),
-        MAX_PLAYLIST_BROADCASTS,
-    )?;
     check_count("showIds", playlist.show_ids.len(), MAX_PLAYLIST_SHOW_IDS)?;
     check_count("djIds", playlist.dj_ids.len(), MAX_PLAYLIST_DJ_IDS)?;
 
@@ -157,8 +151,7 @@ mod tests {
             slug: None,
             description: String::new(),
             public: false,
-            broadcasts: Vec::new(),
-            broadcast_duration_ms: 0,
+            planned_broadcast: None,
             items: Vec::new(),
             queue: Vec::new(),
             show_ids: Vec::new(),

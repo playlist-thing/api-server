@@ -83,9 +83,10 @@ impl PlaylistItem {
 
 #[derive(Object, Clone, sqlx::FromRow)]
 #[oai(rename_all = "camelCase")]
-pub struct Broadcast {
+pub struct PlannedBroadcast {
     pub start: Timestamp,
     pub station_id: Option<Uuid>,
+    pub duration_ms: i64,
 }
 
 /// Playlist data accepted by the /playlists/:id API endpoint.
@@ -101,8 +102,7 @@ pub struct PlaylistWrite {
     pub slug: Option<String>,
     pub description: String,
     pub public: bool,
-    pub broadcasts: Vec<Broadcast>,
-    pub broadcast_duration_ms: i64,
+    pub planned_broadcast: Option<PlannedBroadcast>,
 
     pub items: Vec<PlaylistItem>,
     pub queue: Vec<PlaylistItem>,
@@ -137,21 +137,11 @@ impl PlaylistWrite {
     /// Validates that referenced collections contain no duplicate entries.
     ///
     /// The database enforces uniqueness with primary keys on
-    /// `(playlist_id, start)`, `(playlist_id, show_id)` and `(playlist_id, dj_id)`.
-    /// Duplicate values within a single payload would otherwise surface as a
-    /// generic 409 from the unique-violation mapping; rejecting them here
-    /// turns the error into a descriptive 422 that names the offending value.
+    /// `(playlist_id, show_id)` and `(playlist_id, dj_id)`. Duplicate values
+    /// within a single payload would otherwise surface as a generic 409 from
+    /// the unique-violation mapping; rejecting them here turns the error into
+    /// a descriptive 422 that names the offending value.
     pub fn validate_unique_references(&self) -> Result<(), String> {
-        let mut seen_starts = HashSet::with_capacity(self.broadcasts.len());
-        for (index, broadcast) in self.broadcasts.iter().enumerate() {
-            if !seen_starts.insert(broadcast.start) {
-                return Err(format!(
-                    "broadcasts[{index}].start duplicates another broadcast start: {}",
-                    broadcast.start
-                ));
-            }
-        }
-
         let mut seen_shows = HashSet::with_capacity(self.show_ids.len());
         for (index, show_id) in self.show_ids.iter().enumerate() {
             if !seen_shows.insert(show_id) {
@@ -189,8 +179,7 @@ pub struct PlaylistRead {
     pub slug: Option<String>,
     pub description: String,
     pub public: bool,
-    pub broadcasts: Vec<Broadcast>,
-    pub broadcast_duration_ms: i64,
+    pub planned_broadcast: Option<PlannedBroadcast>,
     pub created_at: Timestamp,
     pub last_modified_at: Timestamp,
 
@@ -212,8 +201,7 @@ pub struct PublicPlaylist {
     #[oai(validator(pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 64))]
     pub slug: Option<String>,
     pub description: String,
-    pub broadcasts: Vec<Broadcast>,
-    pub broadcast_duration_ms: i64,
+    pub planned_broadcast: Option<PlannedBroadcast>,
 
     pub items: Vec<PlaylistItem>,
 
@@ -309,8 +297,7 @@ mod tests {
             slug: None,
             description: String::new(),
             public: false,
-            broadcasts: Vec::new(),
-            broadcast_duration_ms: 0,
+            planned_broadcast: None,
             items,
             queue,
             show_ids: Vec::new(),
@@ -367,17 +354,9 @@ mod tests {
     const UNIQUE_DJ_ID_2: &str = "e5f6a7b8-5555-4e5f-8a6b-7c8d9e0f1a2b";
     const DUPLICATE_DJ_ID: &str = "f6a7b8c9-6666-4f6a-9b7c-8d9e0f1a2b3c";
 
-    fn broadcast(start_millis: i64) -> Broadcast {
-        Broadcast {
-            start: Timestamp::from(jiff::Timestamp::from_millisecond(start_millis).unwrap()),
-            station_id: None,
-        }
-    }
-
     #[test]
     fn unique_references_are_accepted() {
         let mut playlist = playlist(Vec::new(), Vec::new());
-        playlist.broadcasts = vec![broadcast(1_000), broadcast(2_000)];
         playlist.show_ids = vec![
             Uuid::parse_str(UNIQUE_SHOW_ID_1).unwrap(),
             Uuid::parse_str(UNIQUE_SHOW_ID_2).unwrap(),
@@ -391,15 +370,49 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_broadcast_starts_are_rejected() {
-        let mut playlist = playlist(Vec::new(), Vec::new());
-        playlist.broadcasts = vec![broadcast(1_000), broadcast(1_000)];
+    fn planned_broadcast_is_optional_and_nullable() {
+        use poem_openapi::types::{ParseFromJSON, ToJSON};
 
-        let error = playlist.validate_unique_references().unwrap_err();
-        assert!(
-            error.contains("broadcasts[1].start duplicates another broadcast start"),
-            "unexpected error: {error}"
-        );
+        let playlist = playlist(Vec::new(), Vec::new());
+        let json = playlist.to_json().unwrap();
+        assert_eq!(json["plannedBroadcast"], serde_json::Value::Null);
+
+        let parsed = PlaylistWrite::parse_from_json(Some(json.clone()))
+            .ok()
+            .unwrap();
+        assert!(parsed.planned_broadcast.is_none());
+
+        let mut without_planned_broadcast = json;
+        without_planned_broadcast
+            .as_object_mut()
+            .unwrap()
+            .remove("plannedBroadcast");
+        let parsed = PlaylistWrite::parse_from_json(Some(without_planned_broadcast))
+            .ok()
+            .unwrap();
+        assert!(parsed.planned_broadcast.is_none());
+    }
+
+    #[test]
+    fn planned_broadcast_requires_a_duration() {
+        use poem_openapi::types::ParseFromJSON;
+
+        let without_duration = serde_json::json!({
+            "start": "1970-01-01T00:00:01Z",
+            "stationId": null
+        });
+        assert!(PlannedBroadcast::parse_from_json(Some(without_duration)).is_err());
+
+        let with_duration = serde_json::json!({
+            "start": "1970-01-01T00:00:01Z",
+            "stationId": null,
+            "durationMs": 1000
+        });
+        let broadcast = PlannedBroadcast::parse_from_json(Some(with_duration))
+            .ok()
+            .unwrap();
+        assert_eq!(broadcast.duration_ms, 1000);
+        assert_eq!(broadcast.station_id, None);
     }
 
     #[test]
