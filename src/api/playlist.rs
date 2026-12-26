@@ -163,6 +163,9 @@ enum UpdateResponse {
     #[oai(status = 400)]
     Error(Json<ErrorMessage>),
 
+    #[oai(status = 409)]
+    Conflict(Json<ErrorMessage>),
+
     #[oai(status = 422)]
     UnprocessableEntity(Json<ErrorMessage>),
 
@@ -580,16 +583,16 @@ impl PlaylistApi {
         let mut tx = pg_pool.begin().await.map_err(ApiError::from)?;
 
         // Lock the existing row so concurrent PUTs to the same playlist
-        // serialize, and check ownership while the lock is held. A missing
-        // row means the caller may create it.
-        let existing: Option<Uuid> =
-            sqlx::query_scalar("SELECT id FROM playlist WHERE id = $1::uuid FOR UPDATE")
+        // serialize, and check ownership and the last synced fingerprint while
+        // the lock is held. A missing row means the caller may create it.
+        let existing: Option<(Uuid, String)> =
+            sqlx::query_as("SELECT id, fingerprint FROM playlist WHERE id = $1::uuid FOR UPDATE")
                 .bind(playlist.id)
                 .fetch_optional(&mut *tx)
                 .await
                 .map_err(ApiError::from)?;
 
-        if existing.is_some() {
+        if let Some((_, current_fingerprint)) = existing {
             let owned: bool = sqlx::query_scalar(
                 "SELECT EXISTS (
                     SELECT 1 FROM playlist_owner
@@ -605,6 +608,14 @@ impl PlaylistApi {
             if !owned {
                 return Ok(UpdateResponse::NotFound(Json(ErrorMessage {
                     error: "playlist not found".to_string(),
+                })));
+            }
+
+            // A null lastSyncFingerprint is only valid when creating a new
+            // playlist; updating an existing one requires the stored value.
+            if playlist.last_sync_fingerprint.as_deref() != Some(current_fingerprint.as_str()) {
+                return Ok(UpdateResponse::Conflict(Json(ErrorMessage {
+                    error: "playlist has been modified since last sync".to_string(),
                 })));
             }
         }

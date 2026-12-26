@@ -97,6 +97,13 @@ pub struct PlannedBroadcast {
 pub struct PlaylistWrite {
     pub id: Uuid,
 
+    /// Fingerprint of the playlist as it was when the client last synced it.
+    ///
+    /// On update, the server rejects the write unless this matches the
+    /// playlist's current fingerprint, preventing stale clients from
+    /// overwriting newer changes. Ignored when creating a new playlist.
+    pub last_sync_fingerprint: Option<String>,
+
     pub name: String,
     #[oai(validator(pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 64))]
     pub slug: Option<String>,
@@ -293,6 +300,7 @@ mod tests {
     fn playlist(items: Vec<PlaylistItem>, queue: Vec<PlaylistItem>) -> PlaylistWrite {
         PlaylistWrite {
             id: Uuid::parse_str(PLAYLIST_ID).unwrap(),
+            last_sync_fingerprint: None,
             name: "name".to_string(),
             slug: None,
             description: String::new(),
@@ -367,6 +375,25 @@ mod tests {
         ];
 
         assert!(playlist.validate_unique_references().is_ok());
+    }
+
+    #[test]
+    fn last_sync_fingerprint_is_nullable() {
+        use poem_openapi::types::{ParseFromJSON, ToJSON};
+
+        let playlist = playlist(Vec::new(), Vec::new());
+        let json = playlist.to_json().unwrap();
+        assert_eq!(json["lastSyncFingerprint"], serde_json::Value::Null);
+
+        let parsed = PlaylistWrite::parse_from_json(Some(json)).ok().unwrap();
+        assert!(parsed.last_sync_fingerprint.is_none());
+
+        let mut with_fingerprint = playlist.to_json().unwrap();
+        with_fingerprint["lastSyncFingerprint"] = serde_json::json!("abc123");
+        let parsed = PlaylistWrite::parse_from_json(Some(with_fingerprint))
+            .ok()
+            .unwrap();
+        assert_eq!(parsed.last_sync_fingerprint.as_deref(), Some("abc123"));
     }
 
     #[test]
