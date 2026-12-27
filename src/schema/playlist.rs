@@ -97,6 +97,12 @@ pub struct PlannedBroadcast {
 pub struct PlaylistWrite {
     pub id: Uuid,
 
+    /// SHA-256 fingerprint of the syncable content, computed by the client.
+    ///
+    /// The server rejects the write unless this matches the fingerprint it
+    /// computes from the rest of the request body.
+    pub fingerprint: String,
+
     /// Fingerprint of the playlist as it was when the client last synced it.
     ///
     /// On update, the server rejects the write unless this matches the
@@ -300,6 +306,7 @@ mod tests {
     fn playlist(items: Vec<PlaylistItem>, queue: Vec<PlaylistItem>) -> PlaylistWrite {
         PlaylistWrite {
             id: Uuid::parse_str(PLAYLIST_ID).unwrap(),
+            fingerprint: String::new(),
             last_sync_fingerprint: None,
             name: "name".to_string(),
             slug: None,

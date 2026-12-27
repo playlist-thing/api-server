@@ -578,6 +578,13 @@ impl PlaylistApi {
             })));
         }
 
+        let fingerprint = playlist.fingerprint();
+        if playlist.fingerprint != fingerprint {
+            return Ok(UpdateResponse::Error(Json(ErrorMessage {
+                error: "playlist fingerprint does not match playlist content".to_string(),
+            })));
+        }
+
         let pg_pool = &data.pg_pool;
 
         let mut tx = pg_pool.begin().await.map_err(ApiError::from)?;
@@ -685,8 +692,6 @@ impl PlaylistApi {
         // write. The ownership predicate in the conflict branch also protects
         // against losing the race with a concurrent create by a different
         // account.
-        let fingerprint = playlist.fingerprint();
-
         let upserted: Option<Uuid> = sqlx::query_scalar(
             "INSERT INTO playlist (id, name, slug, description, public, fingerprint, created_at, last_modified_at)
              VALUES ($1::uuid, $2, $3, $4, $5, $6, now(), now())

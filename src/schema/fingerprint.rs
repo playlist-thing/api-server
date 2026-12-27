@@ -415,6 +415,7 @@ mod tests {
         let read = example_playlist();
         let write = PlaylistWrite {
             id: read.id,
+            fingerprint: "ignored".to_string(),
             last_sync_fingerprint: Some("ignored".to_string()),
             name: read.name.clone(),
             slug: read.slug.clone(),

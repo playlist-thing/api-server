@@ -147,6 +147,7 @@ mod tests {
     fn playlist() -> PlaylistWrite {
         PlaylistWrite {
             id: Uuid::parse_str(PLAYLIST_ID).unwrap(),
+            fingerprint: String::new(),
             last_sync_fingerprint: None,
             name: "name".to_string(),
             slug: None,
