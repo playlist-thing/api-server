@@ -4,9 +4,10 @@
 
 - Single Rust 2024 crate, `playlist-thing-api`: Poem/`poem-openapi` on Tokio, PostgreSQL via SQLx, and OIDC/JWT authentication. `src/main.rs` wires configuration, the DB pool, migrations, auth, routes, and middleware; `src/lib.rs` exposes the library modules.
 - Playlist handlers and their SQL live in `src/api/playlist.rs`; wire types, validation, timestamps, and fingerprinting live in `src/schema/`; OIDC discovery, JWT validation, and the JWKS cache live in `src/auth/`.
-- `PUT /playlists/:id` is a transactional full-document upsert, not a patch. It checks path/body ID equality, playlist ownership, and ownership of referenced shows/DJs/stations before replacing child rows. Preserve these checks when changing it.
+- `PUT /playlists/:id` is a transactional full-document upsert, not a patch. It checks path/body ID equality, playlist ownership, and ownership of referenced stations before replacing child rows. Preserve these checks when changing it.
+- Show and DJ relations are managed separately via `GET/PUT /playlists/:id/shows` and `/djs`. Each relation set has its own fingerprint (SHA-256 of the sorted UUID strings), optimistic concurrency via `lastSyncFingerprint`, and does not affect the playlist document fingerprint or `last_modified_at`. Playlist reads expose `showIds`/`showsFingerprint` and `djIds`/`djsFingerprint` as read-only projections.
 - Reads use optional auth; writes require bearer auth. Public playlist responses censor `internalNotes` and song `attributes`; private or non-owned playlist detail returns 404 rather than exposing existence.
-- `PlaylistItem` is a `tag`-discriminated union stored as JSONB in the item/queue tables. Item IDs are client-generated, stable across reordering, and unique across `items` plus `queue`. Keep `src/schema/fingerprint.rs` synchronized with the web client's fingerprint algorithm when changing the schema.
+- `PlaylistItem` is a `tag`-discriminated union stored as JSONB in the item/queue tables. Item IDs are client-generated, stable across reordering, and unique across `items` plus `queue`. Keep `src/schema/fingerprint.rs` (both the document and relation fingerprint algorithms) synchronized with the web client when changing the schema.
 
 ## Setup and running
 

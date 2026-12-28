@@ -1,12 +1,14 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::api::error::ApiError;
 use crate::api::responses::{ErrorMessage, StatusMessage};
 use crate::api::{ApiAuthorization, ApiData, ApiOptionalAuthorization, ApiTags};
 use crate::auth::AuthError;
+use crate::schema::fingerprint::relation_fingerprint;
 use crate::schema::playlist::{
     MaybePublicPlaylist, MaybePublicPlaylistSummary, PaginatedPlaylists, PlannedBroadcast,
-    PlaylistItem, PlaylistRead, PlaylistWrite, PublicPlaylist,
+    PlaylistDjs, PlaylistDjsWrite, PlaylistItem, PlaylistRead, PlaylistShows, PlaylistShowsWrite,
+    PlaylistWrite, PublicPlaylist,
 };
 use crate::schema::{
     AirBreak, AirBreakWithBackgroundMusic, BasePlaylistItem, Song, SongMetadata, Timestamp,
@@ -183,6 +185,84 @@ enum DeleteResponse {
 
     #[oai(status = 404)]
     NotFound(Json<ErrorMessage>),
+
+    #[oai(status = 503)]
+    ServiceUnavailable(Json<ErrorMessage>),
+}
+
+#[derive(ApiResponse)]
+enum GetShowsResponse {
+    #[oai(status = 200)]
+    Shows(Json<PlaylistShows>),
+
+    #[oai(status = 401)]
+    Unauthorized(Json<ErrorMessage>),
+
+    #[oai(status = 404)]
+    NotFound(Json<ErrorMessage>),
+
+    #[oai(status = 503)]
+    ServiceUnavailable(Json<ErrorMessage>),
+}
+
+#[derive(ApiResponse)]
+enum UpdateShowsResponse {
+    #[oai(status = 200)]
+    Ok(Json<PlaylistShows>),
+
+    #[oai(status = 401)]
+    Unauthorized(Json<ErrorMessage>),
+
+    #[oai(status = 404)]
+    NotFound(Json<ErrorMessage>),
+
+    #[oai(status = 400)]
+    Error(Json<ErrorMessage>),
+
+    #[oai(status = 409)]
+    Conflict(Json<ErrorMessage>),
+
+    #[oai(status = 422)]
+    UnprocessableEntity(Json<ErrorMessage>),
+
+    #[oai(status = 503)]
+    ServiceUnavailable(Json<ErrorMessage>),
+}
+
+#[derive(ApiResponse)]
+enum GetDjsResponse {
+    #[oai(status = 200)]
+    Djs(Json<PlaylistDjs>),
+
+    #[oai(status = 401)]
+    Unauthorized(Json<ErrorMessage>),
+
+    #[oai(status = 404)]
+    NotFound(Json<ErrorMessage>),
+
+    #[oai(status = 503)]
+    ServiceUnavailable(Json<ErrorMessage>),
+}
+
+#[derive(ApiResponse)]
+enum UpdateDjsResponse {
+    #[oai(status = 200)]
+    Ok(Json<PlaylistDjs>),
+
+    #[oai(status = 401)]
+    Unauthorized(Json<ErrorMessage>),
+
+    #[oai(status = 404)]
+    NotFound(Json<ErrorMessage>),
+
+    #[oai(status = 400)]
+    Error(Json<ErrorMessage>),
+
+    #[oai(status = 409)]
+    Conflict(Json<ErrorMessage>),
+
+    #[oai(status = 422)]
+    UnprocessableEntity(Json<ErrorMessage>),
 
     #[oai(status = 503)]
     ServiceUnavailable(Json<ErrorMessage>),
@@ -369,7 +449,8 @@ impl PlaylistApi {
             let dj_ids: Vec<Uuid> = sqlx::query_as(
                 "SELECT dj_id
                     FROM playlist_dj
-                    WHERE playlist_id = $1",
+                    WHERE playlist_id = $1
+                    ORDER BY dj_id",
             )
             .bind(id)
             .fetch_all(&mut *tx)
@@ -382,7 +463,8 @@ impl PlaylistApi {
             let show_ids: Vec<Uuid> = sqlx::query_as(
                 "SELECT show_id
                     FROM playlist_show
-                    WHERE playlist_id = $1",
+                    WHERE playlist_id = $1
+                    ORDER BY show_id",
             )
             .bind(id)
             .fetch_all(&mut *tx)
@@ -432,6 +514,8 @@ impl PlaylistApi {
 
             tx.commit().await.map_err(ApiError::from)?;
 
+            let shows_fingerprint = relation_fingerprint(&show_ids);
+            let djs_fingerprint = relation_fingerprint(&dj_ids);
             let playlist = PlaylistRead {
                 id,
                 fingerprint: playlist.fingerprint,
@@ -445,7 +529,9 @@ impl PlaylistApi {
                 items,
                 queue: queue_items,
                 show_ids,
+                shows_fingerprint,
                 dj_ids,
+                djs_fingerprint,
             };
             let result = MaybePublicPlaylist::Playlist(playlist);
             Ok(GetResponse::Playlist(Json(result)))
@@ -476,7 +562,8 @@ impl PlaylistApi {
             let dj_ids: Vec<Uuid> = sqlx::query_as(
                 "SELECT dj_id
                     FROM playlist_dj
-                    WHERE playlist_id = $1",
+                    WHERE playlist_id = $1
+                    ORDER BY dj_id",
             )
             .bind(id)
             .fetch_all(&mut *tx)
@@ -489,7 +576,8 @@ impl PlaylistApi {
             let show_ids: Vec<Uuid> = sqlx::query_as(
                 "SELECT show_id
                     FROM playlist_show
-                    WHERE playlist_id = $1",
+                    WHERE playlist_id = $1
+                    ORDER BY show_id",
             )
             .bind(id)
             .fetch_all(&mut *tx)
@@ -526,6 +614,8 @@ impl PlaylistApi {
 
             tx.commit().await.map_err(ApiError::from)?;
 
+            let shows_fingerprint = relation_fingerprint(&show_ids);
+            let djs_fingerprint = relation_fingerprint(&dj_ids);
             let public_playlist = PublicPlaylist {
                 id,
                 name: playlist.name,
@@ -534,11 +624,438 @@ impl PlaylistApi {
                 planned_broadcast,
                 items,
                 show_ids,
+                shows_fingerprint,
                 dj_ids,
+                djs_fingerprint,
             };
             let result = MaybePublicPlaylist::PublicPlaylist(public_playlist);
             Ok(GetResponse::Playlist(Json(result)))
         }
+    }
+
+    #[oai(path = "/playlists/:id/shows", method = "get")]
+    async fn get_shows(
+        &self,
+        Path(id): Path<Uuid>,
+        Data(data): Data<&ApiData>,
+        auth: ApiOptionalAuthorization,
+    ) -> Result<GetShowsResponse> {
+        let account_id = match auth {
+            ApiOptionalAuthorization::ApiAuthorization(ApiAuthorization(bearer)) => {
+                Some(match data.auth_state.authorize_account(bearer).await {
+                    Ok(account_id) => account_id,
+                    Err(err) => auth_error_response!(GetShowsResponse, err),
+                })
+            }
+            ApiOptionalAuthorization::NoAuth => None,
+        };
+
+        let mut tx = data.pg_pool.begin().await.map_err(ApiError::from)?;
+
+        let authorized = if let Some(account_id) = account_id {
+            sqlx::query_scalar(
+                "SELECT EXISTS (
+                    SELECT 1 FROM playlist_owner
+                    WHERE playlist_id = $1::uuid AND account_id = $2::uuid
+                )",
+            )
+            .bind(id)
+            .bind(account_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(ApiError::from)?
+        } else {
+            false
+        };
+
+        if !authorized {
+            let public: bool = sqlx::query_scalar(
+                "SELECT EXISTS (
+                    SELECT 1 FROM playlist
+                    WHERE id = $1::uuid AND public = TRUE
+                )",
+            )
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(ApiError::from)?;
+
+            if !public {
+                return Ok(GetShowsResponse::NotFound(Json(ErrorMessage {
+                    error: "playlist not found".to_string(),
+                })));
+            }
+        }
+
+        let show_ids: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT show_id
+             FROM playlist_show
+             WHERE playlist_id = $1::uuid
+             ORDER BY show_id",
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(ApiError::from)?;
+
+        tx.commit().await.map_err(ApiError::from)?;
+
+        Ok(GetShowsResponse::Shows(Json(PlaylistShows {
+            fingerprint: relation_fingerprint(&show_ids),
+            show_ids,
+        })))
+    }
+
+    #[oai(path = "/playlists/:id/shows", method = "put")]
+    async fn update_shows(
+        &self,
+        Path(id): Path<Uuid>,
+        playlist: Json<PlaylistShowsWrite>,
+        Data(data): Data<&ApiData>,
+        ApiAuthorization(bearer): ApiAuthorization,
+    ) -> Result<UpdateShowsResponse> {
+        let account_id = match data.auth_state.authorize_account(bearer).await {
+            Ok(account_id) => account_id,
+            Err(err) => auth_error_response!(UpdateShowsResponse, err),
+        };
+
+        if let Err(msg) = crate::schema::limits::validate_playlist_shows_limits(&playlist.show_ids)
+        {
+            return Ok(UpdateShowsResponse::Error(Json(ErrorMessage {
+                error: msg,
+            })));
+        }
+
+        if let Err(msg) = crate::schema::playlist::validate_unique_show_ids(&playlist.show_ids) {
+            return Ok(UpdateShowsResponse::UnprocessableEntity(Json(
+                ErrorMessage { error: msg },
+            )));
+        }
+
+        let show_ids = playlist.show_ids.clone();
+        let mut tx = data.pg_pool.begin().await.map_err(ApiError::from)?;
+
+        // Serialize relation writes on the playlist row, matching the lock
+        // order used by the document PUT.
+        let existing: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM playlist WHERE id = $1::uuid FOR UPDATE")
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(ApiError::from)?;
+
+        if existing.is_none() {
+            return Ok(UpdateShowsResponse::NotFound(Json(ErrorMessage {
+                error: "playlist not found".to_string(),
+            })));
+        }
+
+        let owned: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                SELECT 1 FROM playlist_owner
+                WHERE playlist_id = $1::uuid AND account_id = $2::uuid
+            )",
+        )
+        .bind(id)
+        .bind(account_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(ApiError::from)?;
+
+        if !owned {
+            return Ok(UpdateShowsResponse::NotFound(Json(ErrorMessage {
+                error: "playlist not found".to_string(),
+            })));
+        }
+
+        let current_show_ids: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT show_id
+             FROM playlist_show
+             WHERE playlist_id = $1::uuid
+             ORDER BY show_id",
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(ApiError::from)?;
+
+        let current_fingerprint = relation_fingerprint(&current_show_ids);
+        let current_set: HashSet<Uuid> = current_show_ids.iter().copied().collect();
+        let desired_set: HashSet<Uuid> = show_ids.iter().copied().collect();
+
+        // A retry of an already-applied write may carry the previous
+        // fingerprint; treat an identical desired set as a successful no-op.
+        if current_set != desired_set {
+            if playlist.last_sync_fingerprint.as_deref() != Some(current_fingerprint.as_str()) {
+                return Ok(UpdateShowsResponse::Conflict(Json(ErrorMessage {
+                    error: "playlist shows have been modified since last sync".to_string(),
+                })));
+            }
+
+            let unowned: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT ids.id
+                 FROM UNNEST($1::uuid[]) AS ids (id)
+                 WHERE NOT EXISTS (
+                     SELECT 1
+                     FROM radio_show_owner
+                     WHERE radio_show_owner.show_id = ids.id
+                       AND radio_show_owner.account_id = $2::uuid
+                 )
+                 ORDER BY ids.id",
+            )
+            .bind(&show_ids)
+            .bind(account_id)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(ApiError::from)?;
+
+            if !unowned.is_empty() {
+                let offending = unowned
+                    .iter()
+                    .map(|show_id| format!("show={show_id}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Ok(UpdateShowsResponse::UnprocessableEntity(Json(
+                    ErrorMessage {
+                        error: format!("caller does not own referenced resources: {offending}"),
+                    },
+                )));
+            }
+
+            sqlx::query("DELETE FROM playlist_show WHERE playlist_id = $1::uuid")
+                .bind(id)
+                .execute(&mut *tx)
+                .await
+                .map_err(ApiError::from)?;
+
+            if !show_ids.is_empty() {
+                sqlx::query(
+                    "INSERT INTO playlist_show (playlist_id, show_id)
+                     SELECT $1::uuid, show_id
+                     FROM UNNEST($2::uuid[]) AS show (show_id)",
+                )
+                .bind(id)
+                .bind(&show_ids)
+                .execute(&mut *tx)
+                .await
+                .map_err(ApiError::from)?;
+            }
+        }
+
+        tx.commit().await.map_err(ApiError::from)?;
+
+        Ok(UpdateShowsResponse::Ok(Json(PlaylistShows {
+            fingerprint: relation_fingerprint(&show_ids),
+            show_ids,
+        })))
+    }
+
+    #[oai(path = "/playlists/:id/djs", method = "get")]
+    async fn get_djs(
+        &self,
+        Path(id): Path<Uuid>,
+        Data(data): Data<&ApiData>,
+        auth: ApiOptionalAuthorization,
+    ) -> Result<GetDjsResponse> {
+        let account_id = match auth {
+            ApiOptionalAuthorization::ApiAuthorization(ApiAuthorization(bearer)) => {
+                Some(match data.auth_state.authorize_account(bearer).await {
+                    Ok(account_id) => account_id,
+                    Err(err) => auth_error_response!(GetDjsResponse, err),
+                })
+            }
+            ApiOptionalAuthorization::NoAuth => None,
+        };
+
+        let mut tx = data.pg_pool.begin().await.map_err(ApiError::from)?;
+
+        let authorized = if let Some(account_id) = account_id {
+            sqlx::query_scalar(
+                "SELECT EXISTS (
+                    SELECT 1 FROM playlist_owner
+                    WHERE playlist_id = $1::uuid AND account_id = $2::uuid
+                )",
+            )
+            .bind(id)
+            .bind(account_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(ApiError::from)?
+        } else {
+            false
+        };
+
+        if !authorized {
+            let public: bool = sqlx::query_scalar(
+                "SELECT EXISTS (
+                    SELECT 1 FROM playlist
+                    WHERE id = $1::uuid AND public = TRUE
+                )",
+            )
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(ApiError::from)?;
+
+            if !public {
+                return Ok(GetDjsResponse::NotFound(Json(ErrorMessage {
+                    error: "playlist not found".to_string(),
+                })));
+            }
+        }
+
+        let dj_ids: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT dj_id
+             FROM playlist_dj
+             WHERE playlist_id = $1::uuid
+             ORDER BY dj_id",
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(ApiError::from)?;
+
+        tx.commit().await.map_err(ApiError::from)?;
+
+        Ok(GetDjsResponse::Djs(Json(PlaylistDjs {
+            fingerprint: relation_fingerprint(&dj_ids),
+            dj_ids,
+        })))
+    }
+
+    #[oai(path = "/playlists/:id/djs", method = "put")]
+    async fn update_djs(
+        &self,
+        Path(id): Path<Uuid>,
+        playlist: Json<PlaylistDjsWrite>,
+        Data(data): Data<&ApiData>,
+        ApiAuthorization(bearer): ApiAuthorization,
+    ) -> Result<UpdateDjsResponse> {
+        let account_id = match data.auth_state.authorize_account(bearer).await {
+            Ok(account_id) => account_id,
+            Err(err) => auth_error_response!(UpdateDjsResponse, err),
+        };
+
+        if let Err(msg) = crate::schema::limits::validate_playlist_djs_limits(&playlist.dj_ids) {
+            return Ok(UpdateDjsResponse::Error(Json(ErrorMessage { error: msg })));
+        }
+
+        if let Err(msg) = crate::schema::playlist::validate_unique_dj_ids(&playlist.dj_ids) {
+            return Ok(UpdateDjsResponse::UnprocessableEntity(Json(ErrorMessage {
+                error: msg,
+            })));
+        }
+
+        let dj_ids = playlist.dj_ids.clone();
+        let mut tx = data.pg_pool.begin().await.map_err(ApiError::from)?;
+
+        let existing: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM playlist WHERE id = $1::uuid FOR UPDATE")
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(ApiError::from)?;
+
+        if existing.is_none() {
+            return Ok(UpdateDjsResponse::NotFound(Json(ErrorMessage {
+                error: "playlist not found".to_string(),
+            })));
+        }
+
+        let owned: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                SELECT 1 FROM playlist_owner
+                WHERE playlist_id = $1::uuid AND account_id = $2::uuid
+            )",
+        )
+        .bind(id)
+        .bind(account_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(ApiError::from)?;
+
+        if !owned {
+            return Ok(UpdateDjsResponse::NotFound(Json(ErrorMessage {
+                error: "playlist not found".to_string(),
+            })));
+        }
+
+        let current_dj_ids: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT dj_id
+             FROM playlist_dj
+             WHERE playlist_id = $1::uuid
+             ORDER BY dj_id",
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(ApiError::from)?;
+
+        let current_fingerprint = relation_fingerprint(&current_dj_ids);
+        let current_set: HashSet<Uuid> = current_dj_ids.iter().copied().collect();
+        let desired_set: HashSet<Uuid> = dj_ids.iter().copied().collect();
+
+        if current_set != desired_set {
+            if playlist.last_sync_fingerprint.as_deref() != Some(current_fingerprint.as_str()) {
+                return Ok(UpdateDjsResponse::Conflict(Json(ErrorMessage {
+                    error: "playlist djs have been modified since last sync".to_string(),
+                })));
+            }
+
+            let unowned: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT ids.id
+                 FROM UNNEST($1::uuid[]) AS ids (id)
+                 WHERE NOT EXISTS (
+                     SELECT 1
+                     FROM dj_owner
+                     WHERE dj_owner.dj_id = ids.id
+                       AND dj_owner.account_id = $2::uuid
+                 )
+                 ORDER BY ids.id",
+            )
+            .bind(&dj_ids)
+            .bind(account_id)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(ApiError::from)?;
+
+            if !unowned.is_empty() {
+                let offending = unowned
+                    .iter()
+                    .map(|dj_id| format!("dj={dj_id}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Ok(UpdateDjsResponse::UnprocessableEntity(Json(ErrorMessage {
+                    error: format!("caller does not own referenced resources: {offending}"),
+                })));
+            }
+
+            sqlx::query("DELETE FROM playlist_dj WHERE playlist_id = $1::uuid")
+                .bind(id)
+                .execute(&mut *tx)
+                .await
+                .map_err(ApiError::from)?;
+
+            if !dj_ids.is_empty() {
+                sqlx::query(
+                    "INSERT INTO playlist_dj (playlist_id, dj_id)
+                     SELECT $1::uuid, dj_id
+                     FROM UNNEST($2::uuid[]) AS dj (dj_id)",
+                )
+                .bind(id)
+                .bind(&dj_ids)
+                .execute(&mut *tx)
+                .await
+                .map_err(ApiError::from)?;
+            }
+        }
+
+        tx.commit().await.map_err(ApiError::from)?;
+
+        Ok(UpdateDjsResponse::Ok(Json(PlaylistDjs {
+            fingerprint: relation_fingerprint(&dj_ids),
+            dj_ids,
+        })))
     }
 
     #[oai(path = "/playlists/:id", method = "put")]
@@ -570,12 +1087,6 @@ impl PlaylistApi {
 
         if let Err(msg) = playlist.validate_item_ids() {
             return Ok(UpdateResponse::Error(Json(ErrorMessage { error: msg })));
-        }
-
-        if let Err(msg) = playlist.validate_unique_references() {
-            return Ok(UpdateResponse::UnprocessableEntity(Json(ErrorMessage {
-                error: msg,
-            })));
         }
 
         let fingerprint = playlist.fingerprint();
@@ -627,58 +1138,36 @@ impl PlaylistApi {
             }
         }
 
-        // Every resource the playlist refers to must be owned by the caller.
+        // Every station the playlist refers to must be owned by the caller.
         // Missing rows are reported here too, since they cannot be owned.
+        // Show and DJ relations are managed through their own endpoints.
         let station_ids: Vec<Uuid> = playlist
             .planned_broadcast
             .iter()
             .filter_map(|broadcast| broadcast.station_id)
             .collect();
 
-        let unowned: Vec<(String, Uuid)> = sqlx::query_as(
-            "SELECT kind, id
-             FROM (
-                 SELECT 'show'::text AS kind, ids.id
-                 FROM UNNEST($1::uuid[]) AS ids (id)
-                 WHERE NOT EXISTS (
-                     SELECT 1
-                     FROM radio_show_owner
-                     WHERE radio_show_owner.show_id = ids.id
-                       AND radio_show_owner.account_id = $4::uuid
-                 )
-                 UNION ALL
-                 SELECT 'dj'::text AS kind, ids.id
-                 FROM UNNEST($2::uuid[]) AS ids (id)
-                 WHERE NOT EXISTS (
-                     SELECT 1
-                     FROM dj_owner
-                     WHERE dj_owner.dj_id = ids.id
-                       AND dj_owner.account_id = $4::uuid
-                 )
-                 UNION ALL
-                 SELECT 'station'::text AS kind, ids.id
-                 FROM UNNEST($3::uuid[]) AS ids (id)
-                 WHERE NOT EXISTS (
-                     SELECT 1
-                     FROM radio_station_owner
-                     WHERE radio_station_owner.station_id = ids.id
-                       AND radio_station_owner.account_id = $4::uuid
-                 )
-             ) AS unowned
-             ORDER BY kind, id",
+        let unowned_stations: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT ids.id
+             FROM UNNEST($1::uuid[]) AS ids (id)
+             WHERE NOT EXISTS (
+                 SELECT 1
+                 FROM radio_station_owner
+                 WHERE radio_station_owner.station_id = ids.id
+                   AND radio_station_owner.account_id = $2::uuid
+             )
+             ORDER BY ids.id",
         )
-        .bind(&playlist.show_ids)
-        .bind(&playlist.dj_ids)
         .bind(&station_ids)
         .bind(account_id)
         .fetch_all(&mut *tx)
         .await
         .map_err(ApiError::from)?;
 
-        if !unowned.is_empty() {
-            let offending = unowned
+        if !unowned_stations.is_empty() {
+            let offending = unowned_stations
                 .iter()
-                .map(|(kind, id)| format!("{kind}={id}"))
+                .map(|id| format!("station={id}"))
                 .collect::<Vec<_>>()
                 .join(", ");
             return Ok(UpdateResponse::UnprocessableEntity(Json(ErrorMessage {
@@ -751,18 +1240,6 @@ impl PlaylistApi {
             .await
             .map_err(ApiError::from)?;
 
-        sqlx::query("DELETE FROM playlist_show WHERE playlist_id = $1::uuid")
-            .bind(playlist.id)
-            .execute(&mut *tx)
-            .await
-            .map_err(ApiError::from)?;
-
-        sqlx::query("DELETE FROM playlist_dj WHERE playlist_id = $1::uuid")
-            .bind(playlist.id)
-            .execute(&mut *tx)
-            .await
-            .map_err(ApiError::from)?;
-
         sqlx::query("DELETE FROM playlist_item WHERE playlist_id = $1::uuid")
             .bind(playlist.id)
             .execute(&mut *tx)
@@ -784,32 +1261,6 @@ impl PlaylistApi {
             .bind(broadcast.start)
             .bind(broadcast.station_id)
             .bind(broadcast.duration_ms)
-            .execute(&mut *tx)
-            .await
-            .map_err(ApiError::from)?;
-        }
-
-        if !playlist.show_ids.is_empty() {
-            sqlx::query(
-                "INSERT INTO playlist_show (playlist_id, show_id)
-                 SELECT $1::uuid, show_id
-                 FROM UNNEST($2::uuid[]) AS show (show_id)",
-            )
-            .bind(playlist.id)
-            .bind(&playlist.show_ids)
-            .execute(&mut *tx)
-            .await
-            .map_err(ApiError::from)?;
-        }
-
-        if !playlist.dj_ids.is_empty() {
-            sqlx::query(
-                "INSERT INTO playlist_dj (playlist_id, dj_id)
-                 SELECT $1::uuid, dj_id
-                 FROM UNNEST($2::uuid[]) AS dj (dj_id)",
-            )
-            .bind(playlist.id)
-            .bind(&playlist.dj_ids)
             .execute(&mut *tx)
             .await
             .map_err(ApiError::from)?;

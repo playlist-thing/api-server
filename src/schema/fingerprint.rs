@@ -9,8 +9,11 @@
 //!
 //! - object keys are sorted recursively,
 //! - array order is preserved (so item/queue order matters),
-//! - set-like collections (`showIds`, `djIds`) are sorted,
 //! - local-only fields and timestamps are excluded, but item ids are included.
+//!
+//! The show and DJ relation sets are not part of the playlist document
+//! fingerprint. Each relation has its own [`relation_fingerprint`], computed
+//! over the sorted UUID strings.
 //!
 //! Keep this module in sync with the client implementation whenever the
 //! playlist schema changes.
@@ -40,8 +43,6 @@ pub struct FingerprintContent<'a> {
     pub planned_broadcast: Option<&'a PlannedBroadcast>,
     pub items: &'a [PlaylistItem],
     pub queue: &'a [PlaylistItem],
-    pub show_ids: &'a [Uuid],
-    pub dj_ids: &'a [Uuid],
 }
 
 impl<'a> From<&'a PlaylistRead> for FingerprintContent<'a> {
@@ -54,8 +55,6 @@ impl<'a> From<&'a PlaylistRead> for FingerprintContent<'a> {
             planned_broadcast: playlist.planned_broadcast.as_ref(),
             items: &playlist.items,
             queue: &playlist.queue,
-            show_ids: &playlist.show_ids,
-            dj_ids: &playlist.dj_ids,
         }
     }
 }
@@ -70,8 +69,6 @@ impl<'a> From<&'a PlaylistWrite> for FingerprintContent<'a> {
             planned_broadcast: playlist.planned_broadcast.as_ref(),
             items: &playlist.items,
             queue: &playlist.queue,
-            show_ids: &playlist.show_ids,
-            dj_ids: &playlist.dj_ids,
         }
     }
 }
@@ -99,9 +96,23 @@ impl PlaylistWrite {
 /// web client's `playlistFingerprint`.
 pub fn playlist_fingerprint(content: &FingerprintContent<'_>) -> String {
     let json = canonical_json(&normalize(content));
+    sha256_hex(json.as_bytes())
+}
 
+/// Computes the deterministic fingerprint of a playlist relation set (shows or
+/// DJs).
+///
+/// The set is unordered, so ids are sorted (by UTF-16 code units, matching the
+/// web client's JavaScript string comparison) before hashing the canonical JSON
+/// array of UUID strings.
+pub fn relation_fingerprint(ids: &[Uuid]) -> String {
+    let json = canonical_json(&sorted_uuid_values(ids));
+    sha256_hex(json.as_bytes())
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(json.as_bytes());
+    hasher.update(bytes);
     let digest = hasher.finalize();
 
     let mut fingerprint = String::with_capacity(64);
@@ -139,8 +150,6 @@ fn normalize(content: &FingerprintContent<'_>) -> Value {
         "queue".to_string(),
         Value::Array(content.queue.iter().map(playlist_item_value).collect()),
     );
-    root.insert("showIds".to_string(), sorted_uuid_values(content.show_ids));
-    root.insert("djIds".to_string(), sorted_uuid_values(content.dj_ids));
 
     Value::Object(root)
 }
@@ -397,7 +406,9 @@ mod tests {
             ],
             queue: Vec::new(),
             show_ids: vec![Uuid::parse_str("c11e083e-773d-43fe-be2a-162310928c01").unwrap()],
+            shows_fingerprint: String::new(),
             dj_ids: vec![Uuid::parse_str("6ceea514-1b68-41ee-b9ab-4f0a0e4089c8").unwrap()],
+            djs_fingerprint: String::new(),
             fingerprint: String::new(),
         }
     }
@@ -406,7 +417,7 @@ mod tests {
     fn matches_the_web_client_example() {
         assert_eq!(
             example_playlist().fingerprint(),
-            "75eabdc61a9d07b1c23ef1513be9d806ae5790af13b23975f4ac8db98be01c50"
+            "f49df2534ef3a4397bb5c142bc5f6974ab8e4627945e912956c02294c0a106eb"
         );
     }
 
@@ -424,8 +435,6 @@ mod tests {
             planned_broadcast: read.planned_broadcast.clone(),
             items: read.items.clone(),
             queue: read.queue.clone(),
-            show_ids: read.show_ids.clone(),
-            dj_ids: read.dj_ids.clone(),
         };
 
         assert_eq!(read.fingerprint(), write.fingerprint());
@@ -488,30 +497,58 @@ mod tests {
     }
 
     #[test]
-    fn set_like_collections_are_order_independent() {
+    fn relations_do_not_affect_the_playlist_fingerprint() {
         let original = example_playlist();
 
-        let mut shows = example_playlist();
-        shows.show_ids = vec![
+        let mut changed = example_playlist();
+        changed.show_ids = vec![
             Uuid::parse_str(SET_SHOW_ID_1).unwrap(),
             Uuid::parse_str(SET_SHOW_ID_2).unwrap(),
         ];
-        let mut reversed_shows = shows.clone();
-        reversed_shows.show_ids.reverse();
+        changed.dj_ids.clear();
+        changed.shows_fingerprint = "ignored".to_string();
+        changed.djs_fingerprint = "ignored".to_string();
 
-        assert_ne!(original.fingerprint(), shows.fingerprint());
-        assert_eq!(shows.fingerprint(), reversed_shows.fingerprint());
+        assert_eq!(original.fingerprint(), changed.fingerprint());
+    }
 
-        let mut djs = example_playlist();
-        djs.dj_ids = vec![
+    #[test]
+    fn relation_fingerprint_is_order_independent() {
+        let ids = vec![
             Uuid::parse_str(SET_SHOW_ID_1).unwrap(),
             Uuid::parse_str(SET_SHOW_ID_2).unwrap(),
         ];
-        let mut reversed_djs = djs.clone();
-        reversed_djs.dj_ids.reverse();
+        let mut reversed = ids.clone();
+        reversed.reverse();
 
-        assert_ne!(original.fingerprint(), djs.fingerprint());
-        assert_eq!(djs.fingerprint(), reversed_djs.fingerprint());
+        assert_eq!(relation_fingerprint(&ids), relation_fingerprint(&reversed));
+    }
+
+    #[test]
+    fn relation_fingerprint_matches_the_expected_hashes() {
+        assert_eq!(
+            relation_fingerprint(&[]),
+            "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        );
+        assert_eq!(
+            relation_fingerprint(&[
+                Uuid::parse_str("c11e083e-773d-43fe-be2a-162310928c01").unwrap()
+            ]),
+            "9a5c1fa62b327daef205fa86424970006d3fdd934a0c39a45458d9ab56f9ff70"
+        );
+    }
+
+    #[test]
+    fn relation_fingerprint_changes_with_membership() {
+        let empty = relation_fingerprint(&[]);
+        let one = relation_fingerprint(&[Uuid::parse_str(SET_SHOW_ID_1).unwrap()]);
+        let two = relation_fingerprint(&[
+            Uuid::parse_str(SET_SHOW_ID_1).unwrap(),
+            Uuid::parse_str(SET_SHOW_ID_2).unwrap(),
+        ]);
+
+        assert_ne!(empty, one);
+        assert_ne!(one, two);
     }
 
     #[test]

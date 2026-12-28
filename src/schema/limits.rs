@@ -7,6 +7,8 @@
 
 use std::collections::HashMap;
 
+use uuid::Uuid;
+
 use crate::schema::playlist::{BasePlaylistItem, PlaylistItem, PlaylistWrite, SongMetadata};
 
 /// Maximum size of a request body, in bytes.
@@ -36,13 +38,20 @@ pub fn validate_playlist_limits(playlist: &PlaylistWrite) -> Result<(), String> 
         MAX_PLAYLIST_DESCRIPTION_LENGTH,
     )?;
 
-    check_count("showIds", playlist.show_ids.len(), MAX_PLAYLIST_SHOW_IDS)?;
-    check_count("djIds", playlist.dj_ids.len(), MAX_PLAYLIST_DJ_IDS)?;
-
     check_items("items", &playlist.items, MAX_PLAYLIST_ITEMS)?;
     check_items("queue", &playlist.queue, MAX_PLAYLIST_QUEUE_ITEMS)?;
 
     Ok(())
+}
+
+/// Validate that a playlist show relation payload is within the configured limits.
+pub fn validate_playlist_shows_limits(show_ids: &[Uuid]) -> Result<(), String> {
+    check_count("showIds", show_ids.len(), MAX_PLAYLIST_SHOW_IDS)
+}
+
+/// Validate that a playlist DJ relation payload is within the configured limits.
+pub fn validate_playlist_djs_limits(dj_ids: &[Uuid]) -> Result<(), String> {
+    check_count("djIds", dj_ids.len(), MAX_PLAYLIST_DJ_IDS)
 }
 
 fn check_count(field: &str, actual: usize, max: usize) -> Result<(), String> {
@@ -156,8 +165,6 @@ mod tests {
             planned_broadcast: None,
             items: Vec::new(),
             queue: Vec::new(),
-            show_ids: Vec::new(),
-            dj_ids: Vec::new(),
         }
     }
 

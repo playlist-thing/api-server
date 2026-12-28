@@ -119,10 +119,6 @@ pub struct PlaylistWrite {
 
     pub items: Vec<PlaylistItem>,
     pub queue: Vec<PlaylistItem>,
-
-    pub show_ids: Vec<Uuid>,
-
-    pub dj_ids: Vec<Uuid>,
 }
 
 impl PlaylistWrite {
@@ -146,33 +142,86 @@ impl PlaylistWrite {
 
         Ok(())
     }
+}
 
-    /// Validates that referenced collections contain no duplicate entries.
-    ///
-    /// The database enforces uniqueness with primary keys on
-    /// `(playlist_id, show_id)` and `(playlist_id, dj_id)`. Duplicate values
-    /// within a single payload would otherwise surface as a generic 409 from
-    /// the unique-violation mapping; rejecting them here turns the error into
-    /// a descriptive 422 that names the offending value.
-    pub fn validate_unique_references(&self) -> Result<(), String> {
-        let mut seen_shows = HashSet::with_capacity(self.show_ids.len());
-        for (index, show_id) in self.show_ids.iter().enumerate() {
-            if !seen_shows.insert(show_id) {
-                return Err(format!(
-                    "showIds[{index}] duplicates another show id: {show_id}"
-                ));
-            }
+/// Validates that a playlist show relation set contains no duplicate entries.
+///
+/// The database enforces uniqueness with the primary key on
+/// `(playlist_id, show_id)`. Duplicate values within a single payload would
+/// otherwise surface as a generic 409 from the unique-violation mapping;
+/// rejecting them here turns the error into a descriptive 422 that names the
+/// offending value.
+pub fn validate_unique_show_ids(show_ids: &[Uuid]) -> Result<(), String> {
+    let mut seen = HashSet::with_capacity(show_ids.len());
+    for (index, show_id) in show_ids.iter().enumerate() {
+        if !seen.insert(show_id) {
+            return Err(format!(
+                "showIds[{index}] duplicates another show id: {show_id}"
+            ));
         }
-
-        let mut seen_djs = HashSet::with_capacity(self.dj_ids.len());
-        for (index, dj_id) in self.dj_ids.iter().enumerate() {
-            if !seen_djs.insert(dj_id) {
-                return Err(format!("djIds[{index}] duplicates another dj id: {dj_id}"));
-            }
-        }
-
-        Ok(())
     }
+
+    Ok(())
+}
+
+/// Validates that a playlist DJ relation set contains no duplicate entries.
+///
+/// See [`validate_unique_show_ids`] for the rationale.
+pub fn validate_unique_dj_ids(dj_ids: &[Uuid]) -> Result<(), String> {
+    let mut seen = HashSet::with_capacity(dj_ids.len());
+    for (index, dj_id) in dj_ids.iter().enumerate() {
+        if !seen.insert(dj_id) {
+            return Err(format!("djIds[{index}] duplicates another dj id: {dj_id}"));
+        }
+    }
+
+    Ok(())
+}
+
+/// Show relation data accepted by `PUT /playlists/:id/shows`.
+#[derive(Object, Clone)]
+#[oai(rename_all = "camelCase")]
+pub struct PlaylistShowsWrite {
+    /// Fingerprint of the relation set as it was when the client last synced it.
+    ///
+    /// The server rejects the write unless this matches the current relation
+    /// fingerprint, preventing stale clients from overwriting newer changes.
+    pub last_sync_fingerprint: Option<String>,
+
+    pub show_ids: Vec<Uuid>,
+}
+
+/// DJ relation data accepted by `PUT /playlists/:id/djs`.
+#[derive(Object, Clone)]
+#[oai(rename_all = "camelCase")]
+pub struct PlaylistDjsWrite {
+    /// Fingerprint of the relation set as it was when the client last synced it.
+    ///
+    /// The server rejects the write unless this matches the current relation
+    /// fingerprint, preventing stale clients from overwriting newer changes.
+    pub last_sync_fingerprint: Option<String>,
+
+    pub dj_ids: Vec<Uuid>,
+}
+
+/// Show relation returned by `/playlists/:id/shows`.
+#[derive(Object, Clone)]
+#[oai(rename_all = "camelCase")]
+pub struct PlaylistShows {
+    /// SHA-256 fingerprint of the show relation set.
+    pub fingerprint: String,
+
+    pub show_ids: Vec<Uuid>,
+}
+
+/// DJ relation returned by `/playlists/:id/djs`.
+#[derive(Object, Clone)]
+#[oai(rename_all = "camelCase")]
+pub struct PlaylistDjs {
+    /// SHA-256 fingerprint of the DJ relation set.
+    pub fingerprint: String,
+
+    pub dj_ids: Vec<Uuid>,
 }
 
 /// Playlist data returned by the /playlists/:id API endpoint when authenticated
@@ -199,9 +248,21 @@ pub struct PlaylistRead {
     pub items: Vec<PlaylistItem>,
     pub queue: Vec<PlaylistItem>,
 
+    /// Read-only projection of the show relation set; write it via
+    /// `PUT /playlists/:id/shows` using `showsFingerprint` for concurrency.
     pub show_ids: Vec<Uuid>,
 
+    /// SHA-256 fingerprint of `showIds`; equal to the `fingerprint` returned by
+    /// `/playlists/:id/shows`.
+    pub shows_fingerprint: String,
+
+    /// Read-only projection of the DJ relation set; write it via
+    /// `PUT /playlists/:id/djs` using `djsFingerprint` for concurrency.
     pub dj_ids: Vec<Uuid>,
+
+    /// SHA-256 fingerprint of `djIds`; equal to the `fingerprint` returned by
+    /// `/playlists/:id/djs`.
+    pub djs_fingerprint: String,
 }
 
 /// Playlist data returned by /playlists/:id API endpoint when not authenticated
@@ -220,7 +281,11 @@ pub struct PublicPlaylist {
 
     pub show_ids: Vec<Uuid>,
 
+    pub shows_fingerprint: String,
+
     pub dj_ids: Vec<Uuid>,
+
+    pub djs_fingerprint: String,
 }
 
 #[derive(Union)]
@@ -315,8 +380,6 @@ mod tests {
             planned_broadcast: None,
             items,
             queue,
-            show_ids: Vec::new(),
-            dj_ids: Vec::new(),
         }
     }
 
@@ -371,17 +434,17 @@ mod tests {
 
     #[test]
     fn unique_references_are_accepted() {
-        let mut playlist = playlist(Vec::new(), Vec::new());
-        playlist.show_ids = vec![
+        let show_ids = [
             Uuid::parse_str(UNIQUE_SHOW_ID_1).unwrap(),
             Uuid::parse_str(UNIQUE_SHOW_ID_2).unwrap(),
         ];
-        playlist.dj_ids = vec![
+        let dj_ids = [
             Uuid::parse_str(UNIQUE_DJ_ID_1).unwrap(),
             Uuid::parse_str(UNIQUE_DJ_ID_2).unwrap(),
         ];
 
-        assert!(playlist.validate_unique_references().is_ok());
+        assert!(validate_unique_show_ids(&show_ids).is_ok());
+        assert!(validate_unique_dj_ids(&dj_ids).is_ok());
     }
 
     #[test]
@@ -451,11 +514,10 @@ mod tests {
 
     #[test]
     fn duplicate_show_ids_are_rejected() {
-        let mut playlist = playlist(Vec::new(), Vec::new());
         let duplicate = Uuid::parse_str(DUPLICATE_SHOW_ID).unwrap();
-        playlist.show_ids = vec![duplicate, duplicate];
+        let show_ids = [duplicate, duplicate];
 
-        let error = playlist.validate_unique_references().unwrap_err();
+        let error = validate_unique_show_ids(&show_ids).unwrap_err();
         assert_eq!(
             error,
             format!("showIds[1] duplicates another show id: {duplicate}")
@@ -464,11 +526,10 @@ mod tests {
 
     #[test]
     fn duplicate_dj_ids_are_rejected() {
-        let mut playlist = playlist(Vec::new(), Vec::new());
         let duplicate = Uuid::parse_str(DUPLICATE_DJ_ID).unwrap();
-        playlist.dj_ids = vec![duplicate, duplicate];
+        let dj_ids = [duplicate, duplicate];
 
-        let error = playlist.validate_unique_references().unwrap_err();
+        let error = validate_unique_dj_ids(&dj_ids).unwrap_err();
         assert_eq!(
             error,
             format!("djIds[1] duplicates another dj id: {duplicate}")
