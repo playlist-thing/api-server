@@ -308,8 +308,9 @@ impl PlaylistApi {
             let total: i64 = sqlx::query_scalar(
                 "SELECT COUNT(*)
                  FROM playlist
-                 JOIN playlist_owner ON playlist_owner.playlist_id = playlist.id
-                 WHERE playlist_owner.account_id = $1::uuid",
+                 JOIN playlist_member ON playlist_member.playlist_id = playlist.id
+                 WHERE playlist_member.account_id = $1::uuid
+                   AND playlist_member.role = 'owner'",
             )
             .bind(owner)
             .fetch_one(pg_pool)
@@ -325,8 +326,9 @@ impl PlaylistApi {
                     (SELECT COUNT(*) FROM playlist_show WHERE playlist_show.playlist_id = playlist.id) AS show_count,
                     (SELECT MIN(playlist_planned_broadcast.start) FROM playlist_planned_broadcast WHERE playlist_planned_broadcast.playlist_id = playlist.id) AS first_broadcast_start
                 FROM playlist
-                JOIN playlist_owner ON playlist_owner.playlist_id = playlist.id
-                WHERE playlist_owner.account_id = $1::uuid
+                JOIN playlist_member ON playlist_member.playlist_id = playlist.id
+                WHERE playlist_member.account_id = $1::uuid
+                  AND playlist_member.role = 'owner'
                 ORDER BY playlist.last_modified_at DESC, playlist.id DESC
                 LIMIT $2 OFFSET $3",
             )
@@ -410,7 +412,7 @@ impl PlaylistApi {
         let authorized = if let Some(account_id) = account_id {
             let authorized: bool = sqlx::query_scalar(
                 "SELECT
-                    EXISTS (SELECT 1 FROM playlist_owner WHERE playlist_id = $1::uuid AND account_id = $2::uuid)",
+                    EXISTS (SELECT 1 FROM playlist_member WHERE playlist_id = $1::uuid AND account_id = $2::uuid)",
             )
             .bind(id)
             .bind(account_id)
@@ -655,7 +657,7 @@ impl PlaylistApi {
         let authorized = if let Some(account_id) = account_id {
             sqlx::query_scalar(
                 "SELECT EXISTS (
-                    SELECT 1 FROM playlist_owner
+                    SELECT 1 FROM playlist_member
                     WHERE playlist_id = $1::uuid AND account_id = $2::uuid
                 )",
             )
@@ -750,10 +752,12 @@ impl PlaylistApi {
             })));
         }
 
-        let owned: bool = sqlx::query_scalar(
+        let can_edit: bool = sqlx::query_scalar(
             "SELECT EXISTS (
-                SELECT 1 FROM playlist_owner
-                WHERE playlist_id = $1::uuid AND account_id = $2::uuid
+                SELECT 1 FROM playlist_member
+                WHERE playlist_id = $1::uuid
+                  AND account_id = $2::uuid
+                  AND role IN ('owner', 'editor')
             )",
         )
         .bind(id)
@@ -762,7 +766,7 @@ impl PlaylistApi {
         .await
         .map_err(ApiError::from)?;
 
-        if !owned {
+        if !can_edit {
             return Ok(UpdateShowsResponse::NotFound(Json(ErrorMessage {
                 error: "playlist not found".to_string(),
             })));
@@ -797,9 +801,10 @@ impl PlaylistApi {
                  FROM UNNEST($1::uuid[]) AS ids (id)
                  WHERE NOT EXISTS (
                      SELECT 1
-                     FROM radio_show_owner
-                     WHERE radio_show_owner.show_id = ids.id
-                       AND radio_show_owner.account_id = $2::uuid
+                     FROM radio_show_member
+                     WHERE radio_show_member.show_id = ids.id
+                       AND radio_show_member.account_id = $2::uuid
+                       AND radio_show_member.role IN ('owner', 'editor')
                  )
                  ORDER BY ids.id",
             )
@@ -817,7 +822,9 @@ impl PlaylistApi {
                     .join(", ");
                 return Ok(UpdateShowsResponse::UnprocessableEntity(Json(
                     ErrorMessage {
-                        error: format!("caller does not own referenced resources: {offending}"),
+                        error: format!(
+                            "caller does not have edit access to referenced resources: {offending}"
+                        ),
                     },
                 )));
             }
@@ -872,7 +879,7 @@ impl PlaylistApi {
         let authorized = if let Some(account_id) = account_id {
             sqlx::query_scalar(
                 "SELECT EXISTS (
-                    SELECT 1 FROM playlist_owner
+                    SELECT 1 FROM playlist_member
                     WHERE playlist_id = $1::uuid AND account_id = $2::uuid
                 )",
             )
@@ -962,10 +969,12 @@ impl PlaylistApi {
             })));
         }
 
-        let owned: bool = sqlx::query_scalar(
+        let can_edit: bool = sqlx::query_scalar(
             "SELECT EXISTS (
-                SELECT 1 FROM playlist_owner
-                WHERE playlist_id = $1::uuid AND account_id = $2::uuid
+                SELECT 1 FROM playlist_member
+                WHERE playlist_id = $1::uuid
+                  AND account_id = $2::uuid
+                  AND role IN ('owner', 'editor')
             )",
         )
         .bind(id)
@@ -974,7 +983,7 @@ impl PlaylistApi {
         .await
         .map_err(ApiError::from)?;
 
-        if !owned {
+        if !can_edit {
             return Ok(UpdateDjsResponse::NotFound(Json(ErrorMessage {
                 error: "playlist not found".to_string(),
             })));
@@ -1007,9 +1016,10 @@ impl PlaylistApi {
                  FROM UNNEST($1::uuid[]) AS ids (id)
                  WHERE NOT EXISTS (
                      SELECT 1
-                     FROM dj_owner
-                     WHERE dj_owner.dj_id = ids.id
-                       AND dj_owner.account_id = $2::uuid
+                     FROM dj_member
+                     WHERE dj_member.dj_id = ids.id
+                       AND dj_member.account_id = $2::uuid
+                       AND dj_member.role IN ('owner', 'editor')
                  )
                  ORDER BY ids.id",
             )
@@ -1026,7 +1036,9 @@ impl PlaylistApi {
                     .collect::<Vec<_>>()
                     .join(", ");
                 return Ok(UpdateDjsResponse::UnprocessableEntity(Json(ErrorMessage {
-                    error: format!("caller does not own referenced resources: {offending}"),
+                    error: format!(
+                        "caller does not have edit access to referenced resources: {offending}"
+                    ),
                 })));
             }
 
@@ -1101,8 +1113,8 @@ impl PlaylistApi {
         let mut tx = pg_pool.begin().await.map_err(ApiError::from)?;
 
         // Lock the existing row so concurrent PUTs to the same playlist
-        // serialize, and check ownership and the last synced fingerprint while
-        // the lock is held. A missing row means the caller may create it.
+        // serialize, and check edit access and the last synced fingerprint
+        // while the lock is held. A missing row means the caller may create it.
         let existing: Option<(Uuid, String)> =
             sqlx::query_as("SELECT id, fingerprint FROM playlist WHERE id = $1::uuid FOR UPDATE")
                 .bind(playlist.id)
@@ -1111,10 +1123,12 @@ impl PlaylistApi {
                 .map_err(ApiError::from)?;
 
         if let Some((_, current_fingerprint)) = existing {
-            let owned: bool = sqlx::query_scalar(
+            let can_edit: bool = sqlx::query_scalar(
                 "SELECT EXISTS (
-                    SELECT 1 FROM playlist_owner
-                    WHERE playlist_id = $1::uuid AND account_id = $2::uuid
+                    SELECT 1 FROM playlist_member
+                    WHERE playlist_id = $1::uuid
+                      AND account_id = $2::uuid
+                      AND role IN ('owner', 'editor')
                 )",
             )
             .bind(playlist.id)
@@ -1123,7 +1137,7 @@ impl PlaylistApi {
             .await
             .map_err(ApiError::from)?;
 
-            if !owned {
+            if !can_edit {
                 return Ok(UpdateResponse::NotFound(Json(ErrorMessage {
                     error: "playlist not found".to_string(),
                 })));
@@ -1138,9 +1152,10 @@ impl PlaylistApi {
             }
         }
 
-        // Every station the playlist refers to must be owned by the caller.
-        // Missing rows are reported here too, since they cannot be owned.
-        // Show and DJ relations are managed through their own endpoints.
+        // Every station the playlist refers to must have the caller as an
+        // owner or editor. Missing rows are reported here too, since they
+        // cannot have members. Show and DJ relations are managed through
+        // their own endpoints.
         let station_ids: Vec<Uuid> = playlist
             .planned_broadcast
             .iter()
@@ -1152,9 +1167,10 @@ impl PlaylistApi {
              FROM UNNEST($1::uuid[]) AS ids (id)
              WHERE NOT EXISTS (
                  SELECT 1
-                 FROM radio_station_owner
-                 WHERE radio_station_owner.station_id = ids.id
-                   AND radio_station_owner.account_id = $2::uuid
+                 FROM radio_station_member
+                 WHERE radio_station_member.station_id = ids.id
+                   AND radio_station_member.account_id = $2::uuid
+                   AND radio_station_member.role IN ('owner', 'editor')
              )
              ORDER BY ids.id",
         )
@@ -1171,14 +1187,16 @@ impl PlaylistApi {
                 .collect::<Vec<_>>()
                 .join(", ");
             return Ok(UpdateResponse::UnprocessableEntity(Json(ErrorMessage {
-                error: format!("caller does not own referenced resources: {offending}"),
+                error: format!(
+                    "caller does not have edit access to referenced resources: {offending}"
+                ),
             })));
         }
 
         // Upsert the playlist row. Both timestamps are assigned by the server:
         // `created_at` is set on insert and preserved on update (it is not in
         // the conflict branch), while `last_modified_at` is refreshed on every
-        // write. The ownership predicate in the conflict branch also protects
+        // write. The edit-access predicate in the conflict branch also protects
         // against losing the race with a concurrent create by a different
         // account.
         let upserted: Option<Uuid> = sqlx::query_scalar(
@@ -1193,9 +1211,10 @@ impl PlaylistApi {
                  last_modified_at = now()
              WHERE EXISTS (
                  SELECT 1
-                 FROM playlist_owner
-                 WHERE playlist_owner.playlist_id = EXCLUDED.id
-                   AND playlist_owner.account_id = $7::uuid
+                 FROM playlist_member
+                 WHERE playlist_member.playlist_id = EXCLUDED.id
+                   AND playlist_member.account_id = $7::uuid
+                   AND playlist_member.role IN ('owner', 'editor')
              )
              RETURNING id",
         )
@@ -1223,7 +1242,7 @@ impl PlaylistApi {
             .map_err(ApiError::from)?;
 
         sqlx::query(
-            "INSERT INTO playlist_owner (playlist_id, account_id) VALUES ($1::uuid, $2::uuid) ON CONFLICT DO NOTHING",
+            "INSERT INTO playlist_member (playlist_id, account_id, role) VALUES ($1::uuid, $2::uuid, 'owner') ON CONFLICT DO NOTHING",
         )
         .bind(playlist.id)
         .bind(account_id)
@@ -1233,7 +1252,8 @@ impl PlaylistApi {
 
         // Replace the child rows in place; the parent is never deleted, so
         // concurrent readers never observe a missing playlist and existing
-        // owners are preserved.
+        // members (including an editor who performed this update) are
+        // preserved.
         sqlx::query("DELETE FROM playlist_planned_broadcast WHERE playlist_id = $1::uuid")
             .bind(playlist.id)
             .execute(&mut *tx)
@@ -1331,8 +1351,10 @@ impl PlaylistApi {
 
         let playlist_id: Option<Uuid> = sqlx::query_as(
             "SELECT playlist_id
-            FROM playlist_owner
-            WHERE playlist_id = $1::uuid AND account_id = $2::uuid",
+            FROM playlist_member
+            WHERE playlist_id = $1::uuid
+              AND account_id = $2::uuid
+              AND role = 'owner'",
         )
         .bind(playlist_id)
         .bind(account_id)

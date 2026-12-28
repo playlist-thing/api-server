@@ -11,11 +11,12 @@ CREATE TABLE radio_station (
     CONSTRAINT slug_not_empty CHECK (btrim(slug) <> '')
 );
 
--- radio station : owner
+-- radio station : member
 -- N : M
-CREATE TABLE radio_station_owner (
+CREATE TABLE radio_station_member (
     station_id uuid REFERENCES radio_station (id) ON DELETE CASCADE,
     account_id uuid REFERENCES account (id) ON DELETE CASCADE,
+    role text NOT NULL CHECK (role IN ('owner', 'editor', 'reader')),
     PRIMARY KEY (station_id, account_id)
 );
 
@@ -52,11 +53,12 @@ CREATE TABLE radio_show_station (
     PRIMARY KEY (show_id, station_id)
 );
 
--- radio show : owner
+-- radio show : member
 -- N : M
-CREATE TABLE radio_show_owner (
+CREATE TABLE radio_show_member (
     show_id uuid REFERENCES radio_show (id) ON DELETE CASCADE,
     account_id uuid REFERENCES account (id) ON DELETE CASCADE,
+    role text NOT NULL CHECK (role IN ('owner', 'editor', 'reader')),
     PRIMARY KEY (show_id, account_id)
 );
 
@@ -97,16 +99,17 @@ CREATE TABLE playlist_planned_broadcast (
     duration_ms bigint NOT NULL
 );
 
--- playlist : owner
+-- playlist : member
 -- N : M
-CREATE TABLE playlist_owner (
+CREATE TABLE playlist_member (
     playlist_id uuid REFERENCES playlist (id) ON DELETE CASCADE,
     account_id uuid REFERENCES account (id) ON DELETE CASCADE,
+    role text NOT NULL CHECK (role IN ('owner', 'editor', 'reader')),
     PRIMARY KEY (playlist_id, account_id)
 );
 
 -- the PK starts with playlist_id, so lookups by account (list by owner) need their own index
-CREATE INDEX playlist_owner_account_idx ON playlist_owner (account_id);
+CREATE INDEX playlist_member_account_idx ON playlist_member (account_id);
 
 -- playlist : item
 -- 1 : N
@@ -146,11 +149,12 @@ CREATE TABLE dj (
     CONSTRAINT slug_not_empty CHECK (btrim(slug) <> '')
 );
 
--- dj : owner
+-- dj : member
 -- N : M
-CREATE TABLE dj_owner (
+CREATE TABLE dj_member (
     dj_id uuid REFERENCES dj (id) ON DELETE CASCADE,
     account_id uuid REFERENCES account (id) ON DELETE CASCADE,
+    role text NOT NULL CHECK (role IN ('owner', 'editor', 'reader')),
     PRIMARY KEY (dj_id, account_id)
 );
 
