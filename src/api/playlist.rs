@@ -88,7 +88,7 @@ fn censor_playlist_item(playlist_item: PlaylistItem) -> PlaylistItem {
 }
 
 fn build_link_header(limit: i64, offset: i64, total: i64, owner: Option<Uuid>) -> String {
-    let base = "/playlists";
+    let base = "/api/playlists";
     let owner_query = owner.map(|o| format!("&owner={o}")).unwrap_or_default();
     let mut links = Vec::new();
     links.push(format!(

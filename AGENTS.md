@@ -12,9 +12,9 @@
 ## Setup and running
 
 - `cargo run` loads `.env` with `dotenvy` and requires reachable PostgreSQL and OIDC discovery/JWKS endpoints at startup. Required variables are `DATABASE_URL`, `OAUTH2_METADATA_URL`, and `OAUTH2_AUDIENCES` (comma-separated and non-empty); see `.env.example`. `.env` is gitignored.
-- Optional variables: `BIND_ADDR` is the listen address (default `0.0.0.0:3000`); `SERVER_ADDR` is the OpenAPI server URL (default `http://localhost:3000/`); `CORS_ALLOWED_ORIGINS` accepts `*` or a comma-separated list; `RUST_LOG` controls logging (default `info`).
+- Optional variables: `BIND_ADDR` is the listen address (default `0.0.0.0:3000`); `SERVER_ADDR` is the OpenAPI server URL (default `http://localhost:3000/api/`); `CORS_ALLOWED_ORIGINS` accepts `*` or a comma-separated list; `RUST_LOG` controls logging (default `info`).
 - Startup automatically applies the embedded `sqlx::migrate!()` migrations from `migrations/`; there is no separate migration step in the run or CI commands. Add a new timestamped `.up.sql`/`.down.sql` pair for schema changes.
-- Request bodies are capped at 1 MiB by `BodySizeLimit`; playlist collection and string limits are in `src/schema/limits.rs`. Swagger UI is mounted at `/swagger`, and `GET /health` checks database connectivity.
+- Request bodies are capped at 1 MiB by `BodySizeLimit`; playlist collection and string limits are in `src/schema/limits.rs`. The API is mounted under `/api`, Swagger UI is at `/swagger`, the OpenAPI spec is at `/openapi.json`, and `GET /api/health` checks database connectivity.
 
 ## Verification
 

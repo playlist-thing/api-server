@@ -98,7 +98,8 @@ async fn async_main() -> Result<()> {
     dotenv().ok();
 
     let bind_addr = std::env::var("BIND_ADDR").unwrap_or("0.0.0.0:3000".to_string());
-    let server_addr = std::env::var("SERVER_ADDR").unwrap_or("http://localhost:3000/".to_string());
+    let server_addr =
+        std::env::var("SERVER_ADDR").unwrap_or("http://localhost:3000/api/".to_string());
     let database_url = std::env::var("DATABASE_URL").context("No DATABASE_URL provided")?;
     let oauth2_metadata_url =
         std::env::var("OAUTH2_METADATA_URL").context("No OAUTH2_METADATA_URL provided")?;
@@ -165,6 +166,7 @@ async fn async_main() -> Result<()> {
     )
     .server(server_addr);
     let ui = api_service.swagger_ui();
+    let spec = api_service.spec_endpoint();
 
     let cors = if cors_allowed_origins == "*" {
         tracing::warn!("CORS_ALLOWED_ORIGINS is \"*\": any origin may call this API");
@@ -175,8 +177,9 @@ async fn async_main() -> Result<()> {
     };
 
     let route = Route::new()
-        .nest("/", api_service)
+        .nest("/api", api_service)
         .nest("/swagger", ui)
+        .at("/openapi.json", spec)
         .with(BodySizeLimit::new(MAX_REQUEST_BODY_SIZE))
         .with(cors)
         .with(Tracing)
