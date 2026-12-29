@@ -275,17 +275,12 @@ pub struct PublicPlaylist {
     #[oai(validator(pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 64))]
     pub slug: Option<String>,
     pub description: String,
-    pub planned_broadcast: Option<PlannedBroadcast>,
 
     pub items: Vec<PlaylistItem>,
 
     pub show_ids: Vec<Uuid>,
 
-    pub shows_fingerprint: String,
-
     pub dj_ids: Vec<Uuid>,
-
-    pub djs_fingerprint: String,
 }
 
 #[derive(Union)]

@@ -625,16 +625,6 @@ impl PlaylistApi {
             .map(|(x,)| x)
             .collect();
 
-            let planned_broadcast: Option<PlannedBroadcast> = sqlx::query_as(
-                "SELECT start, station_id, duration_ms
-                    FROM playlist_planned_broadcast
-                    WHERE playlist_id = $1",
-            )
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(ApiError::from)?;
-
             let items: Vec<PlaylistItem> = sqlx::query_as(
                 "SELECT content
                     FROM playlist_item
@@ -652,19 +642,14 @@ impl PlaylistApi {
 
             tx.commit().await.map_err(ApiError::from)?;
 
-            let shows_fingerprint = relation_fingerprint(&show_ids);
-            let djs_fingerprint = relation_fingerprint(&dj_ids);
             let public_playlist = PublicPlaylist {
                 id,
                 name: playlist.name,
                 slug: playlist.slug,
                 description: playlist.description,
-                planned_broadcast,
                 items,
                 show_ids,
-                shows_fingerprint,
                 dj_ids,
-                djs_fingerprint,
             };
             let result = MaybePublicPlaylist::PublicPlaylist(public_playlist);
             Ok(GetResponse::Playlist(Json(result)))
