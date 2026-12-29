@@ -295,7 +295,7 @@ pub enum MaybePublicPlaylist {
 }
 
 /// Summarized playlist data returned by /playlists API endpoint when authenticated
-#[derive(Object, sqlx::FromRow)]
+#[derive(Object)]
 #[oai(rename_all = "camelCase")]
 pub struct PlaylistSummary {
     pub id: Uuid,
@@ -310,9 +310,8 @@ pub struct PlaylistSummary {
     pub created_at: Timestamp,
     pub last_modified_at: Timestamp,
 
-    pub broadcast_count: i64,
+    pub planned_broadcast: Option<PlannedBroadcast>,
     pub show_count: i64,
-    pub first_broadcast_start: Option<Timestamp>,
 }
 
 /// Summarized playlist data returned by /playlists API endpoint when not authenticated
@@ -325,9 +324,7 @@ pub struct PublicPlaylistSummary {
     #[oai(validator(pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length = 64))]
     pub slug: Option<String>,
 
-    pub broadcast_count: i64,
     pub show_count: i64,
-    pub first_broadcast_start: Option<Timestamp>,
 }
 
 #[derive(Union)]

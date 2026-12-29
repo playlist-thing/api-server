@@ -8,7 +8,7 @@ use crate::schema::fingerprint::relation_fingerprint;
 use crate::schema::playlist::{
     MaybePublicPlaylist, MaybePublicPlaylistSummary, PaginatedPlaylists, PlannedBroadcast,
     PlaylistDjs, PlaylistDjsWrite, PlaylistItem, PlaylistRead, PlaylistShows, PlaylistShowsWrite,
-    PlaylistWrite, PublicPlaylist,
+    PlaylistSummary, PlaylistWrite, PublicPlaylist,
 };
 use crate::schema::{
     AirBreak, AirBreakWithBackgroundMusic, BasePlaylistItem, Song, SongMetadata, Timestamp,
@@ -317,15 +317,32 @@ impl PlaylistApi {
             .await
             .map_err(ApiError::from)?;
 
+            #[derive(sqlx::FromRow)]
+            struct PlaylistSummaryRow {
+                id: Uuid,
+                fingerprint: String,
+                name: String,
+                slug: Option<String>,
+                public: bool,
+                created_at: Timestamp,
+                last_modified_at: Timestamp,
+                planned_broadcast_start: Option<Timestamp>,
+                planned_broadcast_station_id: Option<Uuid>,
+                planned_broadcast_duration_ms: Option<i64>,
+                show_count: i64,
+            }
+
             let items: Vec<MaybePublicPlaylistSummary> = sqlx::query_as(
                 "SELECT
                     playlist.id, playlist.fingerprint, playlist.name, playlist.slug,
                     playlist.public, playlist.created_at,
                     playlist.last_modified_at,
-                    (SELECT COUNT(*) FROM playlist_planned_broadcast WHERE playlist_planned_broadcast.playlist_id = playlist.id) AS broadcast_count,
-                    (SELECT COUNT(*) FROM playlist_show WHERE playlist_show.playlist_id = playlist.id) AS show_count,
-                    (SELECT MIN(playlist_planned_broadcast.start) FROM playlist_planned_broadcast WHERE playlist_planned_broadcast.playlist_id = playlist.id) AS first_broadcast_start
+                    playlist_planned_broadcast.start AS planned_broadcast_start,
+                    playlist_planned_broadcast.station_id AS planned_broadcast_station_id,
+                    playlist_planned_broadcast.duration_ms AS planned_broadcast_duration_ms,
+                    (SELECT COUNT(*) FROM playlist_show WHERE playlist_show.playlist_id = playlist.id) AS show_count
                 FROM playlist
+                LEFT JOIN playlist_planned_broadcast ON playlist_planned_broadcast.playlist_id = playlist.id
                 JOIN playlist_member ON playlist_member.playlist_id = playlist.id
                 WHERE playlist_member.account_id = $1::uuid
                   AND playlist_member.role = 'owner'
@@ -339,7 +356,28 @@ impl PlaylistApi {
             .await
             .map_err(ApiError::from)?
             .into_iter()
-            .map(MaybePublicPlaylistSummary::PlaylistSummary)
+            .map(|row: PlaylistSummaryRow| {
+                let planned_broadcast =
+                    row.planned_broadcast_start
+                        .map(|start| PlannedBroadcast {
+                            start,
+                            station_id: row.planned_broadcast_station_id,
+                            duration_ms: row.planned_broadcast_duration_ms.expect(
+                                "duration_ms is non-null when a planned broadcast exists",
+                            ),
+                        });
+                MaybePublicPlaylistSummary::PlaylistSummary(PlaylistSummary {
+                    id: row.id,
+                    fingerprint: row.fingerprint,
+                    name: row.name,
+                    slug: row.slug,
+                    public: row.public,
+                    created_at: row.created_at,
+                    last_modified_at: row.last_modified_at,
+                    planned_broadcast,
+                    show_count: row.show_count,
+                })
+            })
             .collect();
 
             let link = build_link_header(limit, offset, total, Some(owner));
@@ -360,12 +398,10 @@ impl PlaylistApi {
             let items: Vec<MaybePublicPlaylistSummary> = sqlx::query_as(
                 "SELECT
                     playlist.id, playlist.name, playlist.slug,
-                    (SELECT COUNT(*) FROM playlist_planned_broadcast WHERE playlist_planned_broadcast.playlist_id = playlist.id) AS broadcast_count,
-                    (SELECT COUNT(*) FROM playlist_show WHERE playlist_show.playlist_id = playlist.id) AS show_count,
-                    (SELECT MIN(playlist_planned_broadcast.start) FROM playlist_planned_broadcast WHERE playlist_planned_broadcast.playlist_id = playlist.id) AS first_broadcast_start
+                    (SELECT COUNT(*) FROM playlist_show WHERE playlist_show.playlist_id = playlist.id) AS show_count
                 FROM playlist
                 WHERE playlist.public = TRUE
-                ORDER BY first_broadcast_start DESC NULLS LAST, playlist.id DESC
+                ORDER BY (SELECT MIN(playlist_planned_broadcast.start) FROM playlist_planned_broadcast WHERE playlist_planned_broadcast.playlist_id = playlist.id) DESC NULLS LAST, playlist.id DESC
                 LIMIT $1 OFFSET $2",
             )
             .bind(limit)
