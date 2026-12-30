@@ -249,20 +249,20 @@ pub struct PlaylistRead {
     pub queue: Vec<PlaylistItem>,
 
     /// Read-only projection of the show relation set; write it via
-    /// `PUT /playlists/:id/shows` using `showsFingerprint` for concurrency.
+    /// `PUT /playlists/:id/shows` using `showIdsFingerprint` for concurrency.
     pub show_ids: Vec<Uuid>,
 
     /// SHA-256 fingerprint of `showIds`; equal to the `fingerprint` returned by
     /// `/playlists/:id/shows`.
-    pub shows_fingerprint: String,
+    pub show_ids_fingerprint: String,
 
     /// Read-only projection of the DJ relation set; write it via
-    /// `PUT /playlists/:id/djs` using `djsFingerprint` for concurrency.
+    /// `PUT /playlists/:id/djs` using `djIdsFingerprint` for concurrency.
     pub dj_ids: Vec<Uuid>,
 
     /// SHA-256 fingerprint of `djIds`; equal to the `fingerprint` returned by
     /// `/playlists/:id/djs`.
-    pub djs_fingerprint: String,
+    pub dj_ids_fingerprint: String,
 }
 
 /// Playlist data returned by /playlists/:id API endpoint when not authenticated

@@ -552,8 +552,8 @@ impl PlaylistApi {
 
             tx.commit().await.map_err(ApiError::from)?;
 
-            let shows_fingerprint = relation_fingerprint(&show_ids);
-            let djs_fingerprint = relation_fingerprint(&dj_ids);
+            let show_ids_fingerprint = relation_fingerprint(&show_ids);
+            let dj_ids_fingerprint = relation_fingerprint(&dj_ids);
             let playlist = PlaylistRead {
                 id,
                 fingerprint: playlist.fingerprint,
@@ -567,9 +567,9 @@ impl PlaylistApi {
                 items,
                 queue: queue_items,
                 show_ids,
-                shows_fingerprint,
+                show_ids_fingerprint,
                 dj_ids,
-                djs_fingerprint,
+                dj_ids_fingerprint,
             };
             let result = MaybePublicPlaylist::Playlist(playlist);
             Ok(GetResponse::Playlist(Json(result)))

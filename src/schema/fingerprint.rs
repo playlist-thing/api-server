@@ -406,9 +406,9 @@ mod tests {
             ],
             queue: Vec::new(),
             show_ids: vec![Uuid::parse_str("c11e083e-773d-43fe-be2a-162310928c01").unwrap()],
-            shows_fingerprint: String::new(),
+            show_ids_fingerprint: String::new(),
             dj_ids: vec![Uuid::parse_str("6ceea514-1b68-41ee-b9ab-4f0a0e4089c8").unwrap()],
-            djs_fingerprint: String::new(),
+            dj_ids_fingerprint: String::new(),
             fingerprint: String::new(),
         }
     }
@@ -506,8 +506,8 @@ mod tests {
             Uuid::parse_str(SET_SHOW_ID_2).unwrap(),
         ];
         changed.dj_ids.clear();
-        changed.shows_fingerprint = "ignored".to_string();
-        changed.djs_fingerprint = "ignored".to_string();
+        changed.show_ids_fingerprint = "ignored".to_string();
+        changed.dj_ids_fingerprint = "ignored".to_string();
 
         assert_eq!(original.fingerprint(), changed.fingerprint());
     }
