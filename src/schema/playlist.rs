@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use poem_openapi::{Object, Union};
+use poem_openapi::{Enum, Object, Union};
 use uuid::Uuid;
 
 use crate::schema::Timestamp;
@@ -224,11 +224,27 @@ pub struct PlaylistDjs {
     pub dj_ids: Vec<Uuid>,
 }
 
+/// The authenticated caller's access level to a playlist.
+#[derive(
+    Enum, Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, sqlx::Type,
+)]
+#[oai(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
+#[sqlx(rename_all = "camelCase")]
+pub enum PlaylistAccess {
+    Owner,
+    Editor,
+    Reader,
+}
+
 /// Playlist data returned by the /playlists/:id API endpoint when authenticated
 #[derive(Object, Clone)]
 #[oai(rename_all = "camelCase")]
 pub struct PlaylistRead {
     pub id: Uuid,
+
+    /// The authenticated caller's access level to this playlist.
+    pub access: PlaylistAccess,
 
     /// SHA-256 fingerprint of the syncable content.
     ///

@@ -7,8 +7,8 @@ use crate::auth::AuthError;
 use crate::schema::fingerprint::relation_fingerprint;
 use crate::schema::playlist::{
     MaybePublicPlaylist, MaybePublicPlaylistSummary, PaginatedPlaylists, PlannedBroadcast,
-    PlaylistDjs, PlaylistDjsWrite, PlaylistItem, PlaylistRead, PlaylistShows, PlaylistShowsWrite,
-    PlaylistSummary, PlaylistWrite, PublicPlaylist,
+    PlaylistAccess, PlaylistDjs, PlaylistDjsWrite, PlaylistItem, PlaylistRead, PlaylistShows,
+    PlaylistShowsWrite, PlaylistSummary, PlaylistWrite, PublicPlaylist,
 };
 use crate::schema::{
     AirBreak, AirBreakWithBackgroundMusic, BasePlaylistItem, Song, SongMetadata, Timestamp,
@@ -445,23 +445,22 @@ impl PlaylistApi {
 
         let mut tx = pg_pool.begin().await.map_err(ApiError::from)?;
 
-        let authorized = if let Some(account_id) = account_id {
-            let authorized: bool = sqlx::query_scalar(
-                "SELECT
-                    EXISTS (SELECT 1 FROM playlist_member WHERE playlist_id = $1::uuid AND account_id = $2::uuid)",
+        let access: Option<PlaylistAccess> = if let Some(account_id) = account_id {
+            sqlx::query_scalar(
+                "SELECT role
+                    FROM playlist_member
+                    WHERE playlist_id = $1::uuid AND account_id = $2::uuid",
             )
             .bind(id)
             .bind(account_id)
-            .fetch_one(&mut *tx)
+            .fetch_optional(&mut *tx)
             .await
-            .map_err(ApiError::from)?;
-
-            authorized
+            .map_err(ApiError::from)?
         } else {
-            false
+            None
         };
 
-        if authorized {
+        if let Some(access) = access {
             #[derive(sqlx::FromRow)]
             struct PlaylistQueryResult {
                 fingerprint: String,
@@ -556,6 +555,7 @@ impl PlaylistApi {
             let dj_ids_fingerprint = relation_fingerprint(&dj_ids);
             let playlist = PlaylistRead {
                 id,
+                access,
                 fingerprint: playlist.fingerprint,
                 name: playlist.name,
                 slug: playlist.slug,

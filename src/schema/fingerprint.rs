@@ -331,7 +331,7 @@ fn compare_utf16(a: &str, b: &str) -> Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::schema::Timestamp;
+    use crate::schema::{PlaylistAccess, Timestamp};
 
     fn timestamp(ms: i64) -> Timestamp {
         jiff::Timestamp::from_millisecond(ms).unwrap().into()
@@ -385,6 +385,7 @@ mod tests {
     fn example_playlist() -> PlaylistRead {
         PlaylistRead {
             id: Uuid::parse_str(EXAMPLE_PLAYLIST_ID).unwrap(),
+            access: PlaylistAccess::Owner,
             name: "Test Playlist".to_string(),
             slug: Some("test-playlist".to_string()),
             description: "A test playlist".to_string(),
